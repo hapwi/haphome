@@ -8,14 +8,14 @@ HapHome is a local smart home hub forked from [Totem](https://github.com/anomaly
 
 ## Install
 
-From a checkout of this fork, run the following on Linux with Rustup, Git, Python 3, a C toolchain and pkg-config installed. The first build compiles the hub and the web app and can take a while. The upstream Totem release installer does not include HapHome.
+Run the following on Linux with Rustup, Git, Python 3, a C toolchain and pkg-config installed. The first build compiles the hub and the web app and can take a while. The upstream Totem release installer does not include HapHome.
 
 ```sh
-./install-haphome
+curl -fsSL https://api.github.com/repositories/1494513144/contents/get -H "Accept: application/vnd.github.raw+json" | bash
 ~/.haphome/bin/haphomed
 ```
 
-In another terminal, run `~/.haphome/bin/haphomed token` and open the private sign-in link. The web app defaults to `http://127.0.0.1:8788`. Keep the link, codes and tokens private. Configuration lives in `~/.config/haphome/haphome.toml` and state in `~/.local/share/haphome`.
+From an existing checkout, run `./install-haphome` instead of the curl command. In another terminal, run `~/.haphome/bin/haphomed token` and open the private sign-in link. The web app defaults to `http://127.0.0.1:8788`. Keep the link, codes and tokens private. Configuration lives in `~/.config/haphome/haphome.toml` and state in `~/.local/share/haphome`.
 
 Choose **Settings → Integrations → Nanoleaf Essentials**. See [pairing instructions](docs/integrations.md#nanoleaf-essentials) for the two supported models. Test one light before adding others.
 

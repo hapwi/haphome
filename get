@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# One-command source install. Use the fork's stable GitHub repository ID so
+# changing the owner's handle or repository name does not redirect the build.
+set -euo pipefail
+
+install_haphome() (
+    for program in curl tar cargo rustup python3; do
+        command -v "$program" >/dev/null || { echo "Install $program first." >&2; exit 1; }
+    done
+    # Build on disk rather than a memory-backed /tmp.
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+    mkdir -p "$cache"
+    source_dir=$(mktemp -d "$cache/haphome-build.XXXXXXXX")
+    trap 'rm -rf "$source_dir"' EXIT
+    printf 'Downloading HapHome source and building locally…\n'
+    curl -fsSL --retry 2 https://api.github.com/repositories/1494513144/tarball/dev \
+        | tar -xz --strip-components=1 -C "$source_dir"
+    bash "$source_dir/install-haphome" </dev/null
+)
+
+install_haphome
