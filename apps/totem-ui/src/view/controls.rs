@@ -18,45 +18,45 @@ const PILL_RADIUS: f32 = PILL_HEIGHT / 2.0;
 const THUMB_INSET: f32 = 3.0;
 const THUMB_SIZE: f32 = PILL_HEIGHT - 2.0 * THUMB_INSET; // 28 pt -> radius 14 pt (concentric)
 
+#[derive(Clone, Copy)]
+pub(super) enum DimmerTarget<'a> {
+    Light(&'a str),
+    Group(&'a str, &'a [String]),
+}
+
 /// Unified full-pill light dimmer (`0%` = Off, `1%–100%` = On & dimmed).
-pub fn dimmer_pill(k: &Kit, dark: bool, path: &str, name: &str, level: f32, width: f32) -> El {
+pub(super) fn dimmer_pill(k: &Kit, dark: bool, target: DimmerTarget<'_>, name: &str, level: f32, width: f32, tint: Option<Color>) -> El {
+    let (path, paths) = match target {
+        DimmerTarget::Light(path) => (path, vec![path.to_owned()]),
+        DimmerTarget::Group(key, members) => (key, members.to_vec()),
+    };
     let clamped = level.clamp(0.0, 1.0);
     let pct = (clamped * 100.0).round() as u32;
     let is_on = pct > 0;
 
-    let fill_color = rune_theme_opencode::scale("amber", dark, 8);
-    let track_bg = if dark { k.c.layer_02 } else { k.c.layer_03 };
-    let track_border = if is_on {
-        rune_theme_opencode::scale("amber", dark, 7)
-    } else {
-        k.c.border_base
-    };
-
-    let fill_w = if is_on {
-        (clamped * width).max(26.0)
-    } else {
-        0.0
-    };
-    let handle_x = (fill_w - 11.0).clamp(8.0, (width - 52.0).max(8.0));
-    let handle_color = if dark {
-        k.c.white.alpha(0.92)
-    } else {
-        k.c.black.alpha(0.55)
-    };
-
+    let fill_color = tint.map_or_else(
+        || if dark { super::rgb(0x93510e) } else { super::rgb(0xffca62) },
+        |c| c.mix(Color::WHITE, 0.32),
+    );
+    let track_bg = if dark { k.c.layer_02 } else { super::rgb(0xeeeae4) };
+    let track_border = Color::BLACK.alpha(0.04);
+    let fill_w = (clamped * width).max(22.0);
+    let handle_x = (clamped * (width - 34.0)).max(0.0) + 5.0;
+    let handle_color = if dark { Color::WHITE } else { super::rgb(0x875500) };
     let readout = if is_on {
         format!("{pct}%")
     } else {
         "Off".to_owned()
     };
 
-    let path_drag = path.to_owned();
-    let path_key = path.to_owned();
-
-    // `d.data` is the level this pill rendered when the press landed: the escape hatch that puts
-    // the thumb back if the gesture is cancelled. Rune keeps it in the pointer's drag state for
-    // the whole gesture and hands it back on every later phase, so a re-render mid-drag cannot
-    // reset it — only `Phase::Down` writes it, and only from the level drawn right now.
+    let group = matches!(target, DimmerTarget::Group(..)).then(|| path.to_owned());
+    let cancel = path.to_owned();
+    let set = move |s: &mut State, tx: &mut Tx, level: f32, commit: bool| {
+        for path in &paths {
+            dispatch(s, Msg::SetDimmer { path: path.clone(), level, commit }, tx);
+        }
+    };
+    let drag_set = set.clone();
     let mut track = el()
         .key(format!("dimmer-{path}"))
         .role("slider")
@@ -69,50 +69,25 @@ pub fn dimmer_pill(k: &Kit, dark: bool, path: &str, name: &str, level: f32, widt
         .fill(track_bg)
         .border(1.0, track_border)
         .clip_rounded(PILL_RADIUS)
-        .motion(motion::SNAPPY)
         .on_drag(move |s: &mut State, d: &mut Drag, tx: &mut Tx| {
             let w = d.w.max(1.0);
             let frac = (d.x / w).clamp(0.0, 1.0);
             let snapped = if frac < 0.04 { 0.0 } else { frac };
-            match d.phase {
-                Phase::Down => {
-                    d.data = level;
-                    dispatch(
-                        s,
-                        Msg::SetDimmer {
-                            path: path_drag.clone(),
-                            level: snapped,
-                            commit: false,
-                        },
-                        tx,
-                    );
+            tx.instant();
+            if let Some(key) = &group {
+                // A group slider needs one local preview, regardless of its member count.
+                if d.cancelled() || matches!(d.phase, Phase::Up) {
+                    s.group_drag = None;
+                    if !d.cancelled() {
+                        drag_set(s, tx, snapped, true);
+                    }
+                } else {
+                    s.group_drag = Some((key.clone(), snapped));
                 }
-                Phase::Move => {
-                    tx.instant();
-                    dispatch(
-                        s,
-                        Msg::SetDimmer {
-                            path: path_drag.clone(),
-                            level: snapped,
-                            commit: false,
-                        },
-                        tx,
-                    );
-                }
-                Phase::Up => {
-                    // Escape, or anything else that took the gesture away, puts the light back
-                    // where it was instead of committing where the pointer happened to be.
-                    let final_level = if d.cancelled() { d.data } else { snapped };
-                    dispatch(
-                        s,
-                        Msg::SetDimmer {
-                            path: path_drag.clone(),
-                            level: final_level,
-                            commit: true,
-                        },
-                        tx,
-                    );
-                }
+            } else if d.cancelled() {
+                dispatch(s, Msg::CancelDimmerDrag { path: cancel.clone() }, tx);
+            } else {
+                drag_set(s, tx, snapped, matches!(d.phase, Phase::Up));
             }
         })
         .on_key(move |s: &mut State, ev: &KeyEvent, tx: &mut Tx| {
@@ -123,15 +98,7 @@ pub fn dimmer_pill(k: &Kit, dark: bool, path: &str, name: &str, level: f32, widt
                 _ => None,
             };
             if let Some(target) = next {
-                dispatch(
-                    s,
-                    Msg::SetDimmer {
-                        path: path_key.clone(),
-                        level: target,
-                        commit: true,
-                    },
-                    tx,
-                );
+                set(s, tx, target, true);
                 true
             } else {
                 false
@@ -151,26 +118,23 @@ pub fn dimmer_pill(k: &Kit, dark: bool, path: &str, name: &str, level: f32, widt
             )
             .child(
                 el().key(format!("dimmer-handle-{path}"))
-                    .absolute(handle_x, 9.0)
-                    .w(3.0)
-                    .h(16.0)
-                    .radius(1.5)
-                    .fill(handle_color)
+                    .absolute(if tint.is_some() {handle_x} else {(fill_w-10.0).max(7.0)}, if tint.is_some() {5.0} else {9.0})
+                    .w(if tint.is_some() {24.0} else {3.0})
+                    .h(if tint.is_some() {24.0} else {16.0})
+                    .radius(12.0)
+                    .fill(if tint.is_some() {Color::WHITE} else {handle_color})
+                    .shadow(1.0, 3.0, Color::BLACK.alpha(0.16))
                     .a11y_hidden(),
             );
     }
 
+    let readout_row = row().w_full().h_full().px(12.0).center_y();
     track.child(
-        row()
-            .w_full()
-            .h_full()
-            .px(12.0)
-            .center_y()
-            .justify_end()
+        (if clamped < 0.5 { readout_row.justify_end() } else { readout_row })
             .child(
                 text(readout)
-                    .font(TextStyle::new(11.5, 550.0).mono().lh(15.0))
-                    .color(k.c.text_base)
+                    .font(TextStyle::new(12.0, 630.0).lh(16.0))
+                    .color(if dark { k.c.text_base } else { super::rgb(0x392a18) })
                     .a11y_hidden(),
             ),
     )
@@ -250,13 +214,9 @@ pub fn cover_position_pill(
     let pct = (clamped * 100.0).round() as u32;
     let is_open = pct > 0;
 
-    let fill_color = rune_theme_opencode::scale("cobalt", dark, if dark { 7 } else { 6 });
+    let fill_color = if dark { super::rgb(0x665143) } else { super::rgb(0xecd9c4) };
     let track_bg = if dark { k.c.layer_02 } else { k.c.layer_03 };
-    let track_border = if is_open {
-        rune_theme_opencode::scale("cobalt", dark, 6)
-    } else {
-        k.c.border_base
-    };
+    let track_border = k.c.border_base;
 
     let fill_w = if is_open {
         (clamped * width).max(26.0)

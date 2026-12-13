@@ -352,14 +352,19 @@ fn facts(data: &[u32]) -> Result<[Value; 4]> {
     let &[on, level, hue, sat, ct] = data else {
         return Err(BAD);
     };
-    if on > 1 || level > 100 || hue > 360 || sat > 100 || !(1200..=6500).contains(&ct) {
-        return Err(BAD);
+    if on > 1 {
+        return Err("The bulb returned an invalid power reading");
     }
+    if level > 100 {
+        return Err("The bulb returned an invalid brightness reading");
+    }
+    // Inactive colour channels may have no current value. Do not let them
+    // suppress valid power, brightness or the other colour mode.
     Ok([
         json!({"on":on!=0}),
         json!({"level":level as f64/100.}),
-        json!({"hue":hue,"saturation":sat as f64/100.}),
-        json!({"kelvin":ct}),
+        if hue <= 360 && sat <= 100 { json!({"hue":hue,"saturation":sat as f64/100.}) } else { Value::Null },
+        if (1200..=6500).contains(&ct) { json!({"kelvin":ct}) } else { Value::Null },
     ])
 }
 
@@ -407,7 +412,7 @@ async fn run(rt: AdapterRuntime<State>) -> SdkResult<()> {
         .into_iter()
         .enumerate()
         {
-            if last
+            if !values[i].is_null() && last
                 .as_ref()
                 .is_none_or(|old: &[Value; 4]| old[i] != values[i])
             {
@@ -421,6 +426,16 @@ async fn run(rt: AdapterRuntime<State>) -> SdkResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inactive_colour_mode_does_not_hide_the_light() {
+        let values = facts(&[1, 40, 210, 75, 0]).unwrap();
+        assert_eq!(values[0], json!({"on": true}));
+        assert_eq!(values[1], json!({"level": 0.4}));
+        assert_eq!(values[2]["hue"], 210);
+        assert!(values[3].is_null());
+        assert!(facts(&[1, 40, 65535, 65535, 3000]).unwrap()[2].is_null());
+    }
 
     #[test]
     fn wifi_light_maps_to_standard_controls() {

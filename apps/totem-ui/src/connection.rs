@@ -158,7 +158,10 @@ pub const CONNECTION_FILE: &str = "connection.json";
 /// out (which removes the connection) keeps the household's display choices.
 pub const PREFERENCES_FILE: &str = "preferences.json";
 
-/// Display choices that belong to this app, not to any one hub.
+/// Per-hub light groups, keyed by name with a set of member device paths.
+pub type LightGroups = std::collections::BTreeMap<String, std::collections::BTreeSet<String>>;
+
+/// Display choices on this device.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     /// `"celsius"` or `"fahrenheit"`; absent means Celsius.
@@ -168,6 +171,8 @@ pub struct Preferences {
     /// cover is drawn in the same colours before the app starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub light_groups: std::collections::BTreeMap<String, LightGroups>,
 }
 
 impl Preferences {
@@ -213,7 +218,7 @@ mod tests {
 
     #[test]
     fn the_theme_is_kept_with_the_preferences() {
-        let light = Preferences { temperature_unit: None, theme: Some("light".to_owned()) };
+        let light = Preferences { theme: Some("light".to_owned()), ..Preferences::default() };
         let text = light.to_file_text();
         assert!(text.contains("\"theme\": \"light\""), "index.html reads this key: {text}");
         assert!(Preferences::from_file_text(&text).light());

@@ -483,7 +483,38 @@ impl NativeMatterConfig {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct BluetoothSession {
+    request: RequestId,
+    peer: PeerAddress,
+    link: super::bluetooth::Link,
+    resolving: Option<futures_util::future::BoxFuture<'static, Option<PeerAddress>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl BluetoothSession {
+    async fn next(&mut self) -> ControllerInput {
+        let request = self.request;
+        if let Some(discovery) = &mut self.resolving {
+            return ControllerInput::WifiResult { request, address: discovery.await };
+        }
+        match self.link.rx.recv().await {
+            Some(bytes) => ControllerInput::Datagram { from: self.peer.clone(), bytes },
+            None => ControllerInput::WifiResult { request, address: None },
+        }
+    }
+}
+
 enum ShellAction {
+    #[cfg(target_os = "linux")]
+    Bluetooth {
+        request: RequestId,
+        payload: OnboardingPayload,
+        wifi: totem_matter::controller::WifiNetwork,
+        label: Option<String>,
+        link: super::bluetooth::Link,
+        reply: oneshot::Sender<Result<ControllerReply, NativeMatterError>>,
+    },
     Commission {
         request: RequestId,
         address: LocalPeerAddr,
@@ -1210,24 +1241,48 @@ async fn handle_commission(
     browse: impl AsyncFnOnce(&OnboardingPayload) -> SdkResult<super::discovery::Answers>,
 ) -> SdkResult<HandlerResponse> {
     let parsed = ParsedCommissionRequest::parse(&body)?;
-    let targets = match parsed.address {
-        Some(address) => vec![address],
-        None => super::discovery::select(browse(&parsed.payload).await?, &parsed.payload, body.port)?,
-    };
-    let mut targets = targets.into_iter().peekable();
-    let (node_id, addr) = loop {
-        let addr = targets.next().expect("nonempty commission targets").socket_addr();
-        let result = handle
-            .commission_with_label(parsed.payload.clone(), addr, parsed.name.clone())
-            .await;
-        match result {
-            Ok(id) => break (id, addr),
-            // A shell timeout abandons the reply, not the operation. Retry only
-            // when the controller itself has finished the previous attempt.
-            Err(NativeMatterError::Controller(ControllerError::Timeout | ControllerError::Unreachable))
-                if targets.peek().is_some() => continue,
-            Err(err) => return Err(map_matter_err(err)),
+    let (node_id, fallback) = if let Some(settings) = body.wifi {
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = settings;
+            return Err(SdkError::handler("bluetooth_unavailable", "Bluetooth setup requires a Linux hub."));
         }
+        #[cfg(target_os = "linux")]
+        {
+            let wifi = totem_matter::controller::WifiNetwork::new(
+                &settings.ssid, &settings.password, &settings.country,
+            ).ok_or_else(|| SdkError::handler("invalid_wifi", "Check the network name, password length and country code."))?;
+            let link = tokio::time::timeout(Duration::from_secs(25), super::bluetooth::open(&parsed.payload))
+                .await.map_err(|_| SdkError::handler("bluetooth_connect", "Bluetooth setup timed out."))??;
+            let result = handle.shared.send_action(Duration::from_secs(90), |request, reply| {
+                ShellAction::Bluetooth { request, payload: parsed.payload, label: parsed.name, wifi, link, reply }
+            }).await.map_err(map_matter_err)?;
+            let ControllerReply::Commissioned { node } = result else {
+                return Err(map_matter_err(NativeMatterError::UnexpectedReply));
+            };
+            (node, String::new())
+        }
+    } else {
+        let targets = match parsed.address {
+            Some(address) => vec![address],
+            None => super::discovery::select(browse(&parsed.payload).await?, &parsed.payload, body.port)?,
+        };
+        let mut targets = targets.into_iter().peekable();
+        let (node_id, addr) = loop {
+            let addr = targets.next().expect("nonempty commission targets").socket_addr();
+            let result = handle
+                .commission_with_label(parsed.payload.clone(), addr, parsed.name.clone())
+                .await;
+            match result {
+                Ok(id) => break (id, addr),
+                // A shell timeout abandons the reply, not the operation. Retry only
+                // when the controller itself has finished the previous attempt.
+                Err(NativeMatterError::Controller(ControllerError::Timeout | ControllerError::Unreachable))
+                    if targets.peek().is_some() => continue,
+                Err(err) => return Err(map_matter_err(err)),
+            }
+        };
+        (node_id, addr.to_string())
     };
     let summary = handle.node_summary(node_id);
     let resp = MatterCommissionResponse {
@@ -1236,7 +1291,7 @@ async fn handle_commission(
             .as_ref()
             .map(|s| s.address.clone())
             .filter(|a| !a.is_empty())
-            .unwrap_or_else(|| addr.to_string()),
+            .unwrap_or(fallback),
         vendor_id: summary.as_ref().map_or(0, |s| s.vendor_id),
         product_id: summary.as_ref().map_or(0, |s| s.product_id),
         vendor_name: summary.as_ref().and_then(|s| s.vendor_name.clone()),
@@ -1539,6 +1594,8 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
     tokio::pin!(timer);
     let mut timer_armed = false;
 
+    #[cfg(target_os = "linux")]
+    let mut bluetooth: Option<BluetoothSession> = None;
     // Kick restored nodes immediately so CASE resumption begins on startup.
     if !controller.nodes().is_empty() {
         let now = shared.config.clock.now();
@@ -1556,6 +1613,8 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
             &mut pending_labels,
             &mut projectors,
             &mut blocked,
+            #[cfg(target_os = "linux")]
+            &mut bluetooth,
             timer.as_mut(),
             &mut timer_armed,
         )
@@ -1609,6 +1668,18 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
                 if outputs.is_empty() { continue; }
                 (now, outputs)
             }
+            Some(input) = async {
+                #[cfg(target_os = "linux")]
+                if let Some(session) = bluetooth.as_mut() { return Some(session.next().await); }
+                std::future::pending::<Option<ControllerInput>>().await
+            } => {
+                #[cfg(target_os = "linux")]
+                if matches!(input, ControllerInput::WifiResult { .. }) {
+                    bluetooth = None;
+                }
+                let now = shared.config.clock.now();
+                (now, controller.step(now, input, &mut rng))
+            }
             recv = socket.recv_from(&mut recv_buf) => {
                 let (len, raw_from) = match recv {
                     Ok(packet) => packet,
@@ -1636,6 +1707,8 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
                 pending.retain(|_, tx| !tx.is_closed());
                 if pending.len() >= MAX_INFLIGHT_REQUESTS {
                     let reply = match action {
+                        #[cfg(target_os = "linux")]
+                        ShellAction::Bluetooth { reply, .. } => reply,
                         ShellAction::Commission { reply, .. }
                         | ShellAction::Command { reply, .. }
                         | ShellAction::OpenWindow { reply, .. }
@@ -1645,6 +1718,18 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
                     continue;
                 }
                 let input = match action {
+                    #[cfg(target_os = "linux")]
+                    ShellAction::Bluetooth { request, payload, wifi, label, link, reply } => {
+                        if bluetooth.is_some() {
+                            let _ = reply.send(Err(NativeMatterError::QueueFull));
+                            continue;
+                        }
+                        let peer = PeerAddress::new(format!("btp-{}", request.0)).expect("short session id");
+                        bluetooth = Some(BluetoothSession { request, peer: peer.clone(), link, resolving: None });
+                        pending.insert(request, reply);
+                        pending_labels.insert(request, label);
+                        ControllerInput::CommissionWifi { request, payload, address: peer, wifi }
+                    }
                     ShellAction::Commission {
                         request,
                         address,
@@ -1710,7 +1795,10 @@ async fn run_native_shell(rt: AdapterRuntime, shared: Arc<NativeShared>) -> SdkR
         };
         process_outputs(
             outputs, now, &rt, &shared, &socket, socket_is_v6, &mut controller, &fabric_store,
-            &mut pending, &mut pending_labels, &mut projectors, &mut blocked, timer.as_mut(), &mut timer_armed,
+            &mut pending, &mut pending_labels, &mut projectors, &mut blocked,
+            #[cfg(target_os = "linux")]
+            &mut bluetooth,
+            timer.as_mut(), &mut timer_armed,
         ).await;
     }
 
@@ -1757,6 +1845,7 @@ async fn process_outputs(
     pending_labels: &mut HashMap<RequestId, Option<String>>,
     projectors: &mut HashMap<NodeId, NodeProjectionState>,
     blocked: &mut HashSet<PeerAddress>,
+    #[cfg(target_os = "linux")] bluetooth: &mut Option<BluetoothSession>,
     mut timer: std::pin::Pin<&mut tokio::time::Sleep>,
     timer_armed: &mut bool,
 ) {
@@ -1771,6 +1860,12 @@ async fn process_outputs(
 
     for output in outputs {
         match output {
+            #[cfg(target_os = "linux")]
+            ControllerOutput::Send { ref to, bytes } if bluetooth.as_ref().is_some_and(|b| b.peer == *to) => {
+                if let Some(session) = bluetooth.as_ref() {
+                    let _ = session.link.tx.try_send(bytes);
+                }
+            }
             ControllerOutput::Send { to, bytes } => match LocalPeerAddr::parse_str(to.as_str()) {
                 Ok(local) => match local.wire_target(socket_is_v6) {
                     Ok(wire) => {
@@ -1836,6 +1931,10 @@ async fn process_outputs(
                 }
             }
             ControllerOutput::Reply { request, result } => {
+                #[cfg(target_os = "linux")]
+                if bluetooth.as_ref().is_some_and(|b| b.request == request) {
+                    *bluetooth = None;
+                }
                 flush_report_batches(&mut report_batches, rt, shared, projectors);
                 let pending_label = pending_labels.remove(&request).flatten();
                 if let Ok(ControllerReply::Commissioned { node }) = &result {
@@ -1900,6 +1999,28 @@ async fn process_outputs(
                 node,
                 step,
             } => {
+                #[cfg(target_os = "linux")]
+                if step == totem_matter::controller::CommissionStep::FindingWifi {
+                    if let Some(session) = bluetooth.as_mut().filter(|s| s.request == request) {
+                        let fabric = controller.compressed_fabric_id();
+                        session.resolving = Some(Box::pin(async move {
+                            let fabric = fabric?;
+                            // Resolve only the new fabric/node instance. CASE verifies the candidate.
+                            tokio::time::timeout(Duration::from_secs(25), async {
+                                loop {
+                                    if let Ok(peers) = super::discovery::resolve(fabric, vec![node]).await {
+                                        for (_, peer) in peers {
+                                            if peer.wire_target(socket_is_v6).is_ok() {
+                                                return peer.to_peer_address().ok();
+                                            }
+                                        }
+                                    }
+                                    tokio::time::sleep(Duration::from_millis(300)).await;
+                                }
+                            }).await.ok().flatten()
+                        }));
+                    }
+                }
                 info!(
                     request_id = request.0,
                     node = %node,

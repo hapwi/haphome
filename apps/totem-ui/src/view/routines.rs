@@ -120,7 +120,7 @@ fn routines_tabs(s: &State, k: &Kit) -> El {
         .center_y()
         .gap(2.0)
         .padding(2.0)
-        .radius(14.0)
+        .radius(17.0)
         .fill(k.c.layer_01)
         .border(1.0, k.c.border_muted);
 
@@ -133,12 +133,12 @@ fn routines_tabs(s: &State, k: &Kit) -> El {
                 .label(tab.label())
                 .checked(active)
                 .focusable(true)
-                .h(24.0)
+                .h(28.0)
                 .px(10.0)
                 .center()
-                .radius(12.0)
+                .radius(14.0)
                 .fill(if active {
-                    k.c.layer_03
+                    k.c.icon_accent.alpha(0.16)
                 } else {
                     Color::TRANSPARENT
                 })
@@ -153,9 +153,9 @@ fn routines_tabs(s: &State, k: &Kit) -> El {
                 })
                 .child(
                     text(tab.label())
-                        .font(k.ty.text_xsmall)
+                        .font(k.ty.text_xsmall_medium)
                         .color(if active {
-                            k.c.text_base
+                            k.c.text_accent
                         } else {
                             k.c.text_muted
                         })
@@ -257,9 +257,9 @@ fn routines_card(s: &State, k: &Kit, dark: bool, beside_builder: bool) -> El {
         .key("routines-card")
         .w_full()
         .fill(k.c.layer_01)
-        .radius(14.0)
+        .radius(18.0)
         .border(1.0, k.c.border_muted)
-        .clip_rounded(14.0);
+        .clip_rounded(18.0);
 
     if beside_builder {
         card = card.grow(1.0).min_w(0.0);
@@ -549,7 +549,7 @@ fn builder_card(s: &State, k: &Kit, dark: bool) -> El {
         .fill(k.c.layer_01)
         .radius(14.0)
         .border(1.0, k.c.border_base)
-        .clip_rounded(14.0)
+        .clip_rounded(18.0)
         .child(
             col()
                 .key("routine-builder-header-wrap")

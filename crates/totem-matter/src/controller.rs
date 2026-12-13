@@ -31,6 +31,8 @@
 //! Not yet here: the Certification Declaration's CMS signature (the DAC chain, the
 //! attestation signature and the nonce are checked), ICD check-in, and group messaging.
 
+mod wifi;
+pub use wifi::WifiNetwork;
 use core::fmt;
 use core::num::NonZeroU16;
 use std::collections::{BTreeMap, VecDeque};
@@ -212,6 +214,8 @@ pub enum CommissionStep {
     ReadingBasicInformation,
     /// Arming the fail-safe.
     ArmingFailSafe,
+    /// Configuring the radio regulatory domain.
+    SettingRegion,
     /// Fetching the DAC and PAI.
     RequestingCertificates,
     /// Checking the attestation chain and signature.
@@ -222,6 +226,12 @@ pub enum CommissionStep {
     AddingTrustedRoot,
     /// Installing the NOC.
     AddingNoc,
+    /// Installing credentials through the attested PASE session.
+    AddingWifi,
+    /// Asking the device to join the provisioned network.
+    ConnectingWifi,
+    /// Waiting for the exact operational DNS-SD instance.
+    FindingWifi,
     /// CASE to the new operational identity.
     EstablishingCase,
     /// Setting the fabric label via `UpdateFabricLabel`.
@@ -348,6 +358,24 @@ pub enum ControllerInput {
         address: PeerAddress,
         /// The setup code (QR or manual).
         payload: OnboardingPayload,
+    },
+    /// Commission over an already connected BTP channel.
+    CommissionWifi {
+        /// Commissioning request.
+        request: RequestId,
+        /// Shell's unique, non-IP Bluetooth peer.
+        address: PeerAddress,
+        /// Setup code.
+        payload: OnboardingPayload,
+        /// Network to provision after attestation.
+        wifi: WifiNetwork,
+    },
+    /// Bluetooth transport ended, or the operational IP is ready for CASE.
+    WifiResult {
+        /// Only the matching request can leave the Bluetooth transport.
+        request: RequestId,
+        /// Untrusted DNS-SD candidate. None indicates a transport failure.
+        address: Option<PeerAddress>,
     },
     /// Ask a commissioned node something.
     Command {
@@ -943,6 +971,7 @@ struct Queued {
 
 #[derive(Debug)]
 struct Commissioning {
+    wifi: Option<WifiNetwork>,
     request: RequestId,
     step: CommissionStep,
     reported: Option<ReportedIdentity>,
@@ -1262,19 +1291,35 @@ impl MatterController {
                     start_case(n, &mut cx);
                 }
             }
-            ControllerInput::Commission {
-                request,
-                address,
-                payload,
-            } => match NodeId::new(self.next_node_id) {
+            ControllerInput::WifiResult { request, address } => {
+                if let Some(node) = self.nodes.values_mut().find(|node|
+                    node.commissioning.as_ref().is_some_and(|c| c.request == request && c.wifi.is_some())
+                ) {
+                    match address {
+                        Some(peer) if node.commissioning.as_ref().is_some_and(|c| c.step == CommissionStep::FindingWifi) => {
+                            node.address = peer;
+                            progress(node, CommissionStep::EstablishingCase, &mut cx);
+                            start_case(node, &mut cx);
+                        }
+                        None => lose_session(node, ControllerError::Unreachable, &mut cx),
+                        _ => {}
+                    }
+                }
+            }
+            ControllerInput::Commission { request, ref address, ref payload }
+            | ControllerInput::CommissionWifi { request, ref address, ref payload, .. } => match NodeId::new(self.next_node_id) {
                 Err(e) => cx.reply(request, Err(e.into())),
                 Ok(id) if self.nodes.contains_key(&id) => {
                     cx.reply(request, Err(ControllerError::NodeExists(id)))
                 }
                 Ok(id) => {
                     self.next_node_id = self.next_node_id.saturating_add(1);
-                    let mut node = Node::new(id, address);
-                    start_commissioning(&mut node, request, payload.passcode(), &mut cx);
+                    let mut node = Node::new(id, address.clone());
+                    let network = match &input {
+                        ControllerInput::CommissionWifi { wifi, .. } => Some(wifi.clone()),
+                        _ => None,
+                    };
+                    start_commissioning(&mut node, request, payload.passcode(), network, &mut cx);
                     self.nodes.insert(id, node);
                 }
             },
@@ -1496,13 +1541,16 @@ fn start_commissioning<R: CryptoRng + ?Sized>(
     node: &mut Node,
     request: RequestId,
     passcode: Passcode,
+    wifi: Option<WifiNetwork>,
     cx: &mut Cx<'_, R>,
 ) {
     let mut attestation_nonce = [0u8; 32];
     cx.rng.fill_bytes(&mut attestation_nonce);
     let mut csr_nonce = [0u8; 32];
     cx.rng.fill_bytes(&mut csr_nonce);
+    let bluetooth = wifi.is_some();
     node.commissioning = Some(Box::new(Commissioning {
+        wifi,
         request,
         step: CommissionStep::EstablishingPase,
         reported: None,
@@ -1528,7 +1576,7 @@ fn start_commissioning<R: CryptoRng + ?Sized>(
     let source = ephemeral_node(cx);
     let first = cx.first_counter();
     let seed = cx.jitter_seed();
-    let mut link = Link::plain(source, None, cx.config.mrp, first, seed);
+    let mut link = Link::plain(source, None, cx.config.mrp, first, seed).ordered(bluetooth);
     let exchange = cx.ids.exchange();
     let (handshake, message) = PaseHandshake::new(passcode, local, None).step(None, cx.rng);
     let Some(message) = message else {
@@ -1701,7 +1749,7 @@ fn on_handshake_frame<R: CryptoRng + ?Sized>(node: &mut Node, frame: MrpFrame, c
                             mrp,
                             first,
                             seed,
-                        ),
+                        ).ordered(node.commissioning.as_ref().is_some_and(|c| c.wifi.is_some())),
                         operational: false,
                     };
                     commission_after_pase(node, cx);
@@ -1909,6 +1957,11 @@ fn commission_after_pase<R: CryptoRng + ?Sized>(node: &mut Node, cx: &mut Cx<'_,
     );
 }
 
+fn request_pai<R: CryptoRng + ?Sized>(node: &mut Node, cx: &mut Cx<'_, R>) {
+    progress(node, CommissionStep::RequestingCertificates, cx);
+    commission_invoke(node, &CertificateChainRequest { certificate_type: CertificateType::Pai }, cx);
+}
+
 fn commission_invoke<C: ClusterCommand, R: CryptoRng + ?Sized>(
     node: &mut Node,
     command: &C,
@@ -2111,11 +2164,20 @@ fn advance<R: CryptoRng + ?Sized>(
             if let Some(c) = node.commissioning.as_mut() {
                 c.fail_safe_armed = true;
             }
-            progress(node, CommissionStep::RequestingCertificates, cx);
-            let request = CertificateChainRequest {
-                certificate_type: CertificateType::Pai,
-            };
-            commission_invoke(node, &request, cx);
+            if let Some(wifi) = node.commissioning.as_ref().and_then(|c| c.wifi.as_ref()) {
+                let region = wifi.region();
+                progress(node, CommissionStep::SettingRegion, cx);
+                commission_invoke(node, &region, cx);
+                return Ok(());
+            }
+            request_pai(node, cx);
+        }
+        CommissionStep::SettingRegion => {
+            let response: crate::clusters::general_commissioning::SetRegulatoryConfigResponse = response_command(result)?;
+            if !response.is_ok() {
+                return Err(refused(response.error_code.raw()));
+            }
+            request_pai(node, cx);
         }
         CommissionStep::RequestingCertificates => {
             let response: CertificateChainResponse = response_command(result)?;
@@ -2256,11 +2318,29 @@ fn advance<R: CryptoRng + ?Sized>(
             if let Some(c) = node.commissioning.as_mut() {
                 c.fabric_index = Some(index);
             }
+            if let Some(wifi) = node.commissioning.as_mut().and_then(|c| c.wifi.as_mut()) {
+                let add = wifi.add()?;
+                progress(node, CommissionStep::AddingWifi, cx);
+                commission_op(node, add, cx);
+                return Ok(());
+            }
             // PASE is done; the node now answers on its new operational identity. The
             // fail-safe stays armed until CommissioningComplete over CASE.
             node.channel = Channel::None;
             progress(node, CommissionStep::EstablishingCase, cx);
             start_case(node, cx);
+        }
+        CommissionStep::AddingWifi => {
+            wifi::check_response(result, step)?;
+            let network = node.commissioning.as_ref().and_then(|c| c.wifi.as_ref()).ok_or(ControllerError::Cancelled)?;
+            let connect = network.connect()?;
+            progress(node, CommissionStep::ConnectingWifi, cx);
+            commission_op(node, connect, cx);
+        }
+        CommissionStep::ConnectingWifi => {
+            wifi::check_response(result, step)?;
+            node.channel = Channel::None;
+            progress(node, CommissionStep::FindingWifi, cx);
         }
         CommissionStep::UpdatingFabricLabel => {
             let response: NocResponse = response_command(result)?;

@@ -881,8 +881,10 @@ pub enum Msg {
     SelectSection(Section),
     SelectRoom(Option<String>),
     SetHomeLayout(HomeLayout),
+    SaveLightGroup,
+    UngroupLights,
     SelectSystemTab(SystemTab),
-    ToggleColorScheme,
+    SetColorScheme(ColorScheme),
     SetEventFilter(EventFilter),
     SelectEvent(Option<String>),
     /// Unfreezes the Timeline list after inspecting an event so newly arrived events appear.
@@ -1127,6 +1129,15 @@ pub enum Msg {
     Rooms(crate::rooms::RoomsMsg),
 }
 
+#[derive(Default)]
+pub struct LightGroupEditor {
+    pub adding: bool,
+    pub open: bool,
+    pub original: Option<String>,
+    pub name: TextEdit,
+    pub members: BTreeSet<String>,
+}
+
 /// Complete UI application state.
 pub struct State {
     pub config: ConnectionConfig,
@@ -1136,12 +1147,18 @@ pub struct State {
     pub color_scheme: ColorScheme,
     pub section: Section,
     pub home_layout: HomeLayout,
+    pub light_groups: BTreeMap<String, crate::connection::LightGroups>,
+    pub group_editor: LightGroupEditor,
+    pub expanded_groups: BTreeSet<String>,
+    pub group_drag: Option<(String, f32)>,
     pub system_tab: SystemTab,
     /// The room Home, Activity and approvals are narrowed to: a room id, or
     /// [`crate::rooms::NO_ROOM_KEY`].
     pub selected_room: Option<String>,
     pub connection: ConnectionStatus,
     pub thing_search: TextEdit,
+    pub home_options_open: bool,
+    pub home_search_open: bool,
     pub event_search: TextEdit,
     pub event_filter: EventFilter,
     pub selected_event_id: Option<String>,
@@ -1310,6 +1327,10 @@ impl State {
             color_scheme: ColorScheme::Dark,
             section: Section::Home,
             home_layout: HomeLayout::Grid,
+            light_groups: BTreeMap::new(),
+            group_editor: LightGroupEditor::default(),
+            expanded_groups: BTreeSet::new(),
+            group_drag: None,
             system_tab: SystemTab::Integrations,
             selected_room: None,
             connection: ConnectionStatus::Offline {
@@ -1317,6 +1338,8 @@ impl State {
                 reason: None,
             },
             thing_search: TextEdit::new(""),
+            home_options_open: false,
+            home_search_open: false,
             event_search: TextEdit::new(""),
             event_filter: EventFilter::All,
             selected_event_id: None,
@@ -1391,10 +1414,29 @@ impl State {
         !self.preview_mode && !self.connection.is_connected()
     }
 
+    pub fn light_group_home(&self) -> &str {
+        if self.preview_mode { "demo" } else { &self.config.base_url }
+    }
+
+    pub fn saved_groups(&self) -> Option<&crate::connection::LightGroups> {
+        self.light_groups.get(self.light_group_home())
+    }
+
+    pub fn group_ready(&self) -> bool {
+        let draft = &self.group_editor;
+        let name = draft.name.text.trim();
+        !name.is_empty() && name.chars().count() <= 48 && draft.members.len() >= 2
+            && self.saved_groups().is_none_or(|groups| groups.iter().all(|(existing, members)| {
+                Some(existing) == draft.original.as_ref()
+                    || (!existing.eq_ignore_ascii_case(name) && members.is_disjoint(&draft.members))
+            }))
+    }
+
     /// The display choices to save for the next launch.
     pub fn preferences(&self) -> crate::connection::Preferences {
         crate::connection::Preferences {
             temperature_unit: Some(self.devices.unit.key().to_owned()),
+            light_groups: self.light_groups.clone(),
             theme: Some(if self.color_scheme == ColorScheme::Light { "light" } else { "dark" }.to_owned()),
         }
     }
@@ -1408,6 +1450,7 @@ impl State {
         {
             self.devices.unit = unit;
         }
+        self.light_groups.clone_from(&prefs.light_groups);
         self.color_scheme = if prefs.light() { ColorScheme::Light } else { ColorScheme::Dark };
     }
 
@@ -1978,6 +2021,27 @@ fn update_unordered(state: &mut State, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Msg::SaveLightGroup | Msg::UngroupLights => {
+            let save = matches!(msg, Msg::SaveLightGroup);
+            if !state.group_editor.open || (save && !state.group_ready()) {
+                return Vec::new();
+            }
+            let draft = std::mem::take(&mut state.group_editor);
+            let home = state.light_group_home().to_owned();
+            let groups = state.light_groups.entry(home).or_default();
+            if let Some(name) = draft.original {
+                groups.remove(&name);
+                state.expanded_groups.remove(&format!("custom-{name}"));
+            }
+            if save {
+                groups.insert(draft.name.text.trim().to_owned(), draft.members);
+                state.home_layout = HomeLayout::Grid;
+                state.selected_room = None;
+                state.thing_search = TextEdit::new("");
+                state.home_search_open = false;
+            }
+            vec![Effect::SavePreferences(state.preferences())]
+        }
         Msg::SetHomeLayout(layout) => {
             state.home_layout = layout;
             Vec::new()
@@ -1992,11 +2056,8 @@ fn update_unordered(state: &mut State, msg: Msg) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Msg::ToggleColorScheme => {
-            state.color_scheme = match state.color_scheme {
-                ColorScheme::Dark => ColorScheme::Light,
-                ColorScheme::Light | ColorScheme::System => ColorScheme::Dark,
-            };
+        Msg::SetColorScheme(scheme) => {
+            state.color_scheme = scheme;
             // Kept for the next launch, and for the web page's loading cover.
             vec![Effect::SavePreferences(state.preferences())]
         }
@@ -3918,6 +3979,13 @@ fn update_unordered(state: &mut State, msg: Msg) -> Vec<Effect> {
 
 /// Dispatches a [`Msg`] from a Rune UI handler, syncing color scheme and running transport effects.
 pub fn dispatch(state: &mut State, msg: Msg, tx: &mut Tx) {
+    // A navigation or disclosure should not spring unrelated rows across the screen.
+    if matches!(&msg, Msg::EventReceived(_) | Msg::ClockTick
+        | Msg::SelectSection(_) | Msg::SelectRoom(_) | Msg::SelectSystemTab(_)
+        | Msg::SetColorScheme(_) | Msg::SetHomeLayout(_) | Msg::SaveLightGroup | Msg::UngroupLights
+        | Msg::Device(crate::devices::ui::DeviceMsg::ToggleExpanded(_)) | Msg::SetDimmer { .. }) {
+        tx.instant();
+    }
     if state.app_handle.is_some() {
         crate::store::refresh_clock(state);
     }
@@ -3929,9 +3997,9 @@ pub fn dispatch(state: &mut State, msg: Msg, tx: &mut Tx) {
             handle.set_color_scheme(state.color_scheme);
         }
     }
-    let handle = state.app_handle.clone();
-    let config = state.config.clone();
-    run_effects(handle.as_ref(), &config, effects);
+    if !effects.is_empty() {
+        run_effects(state.app_handle.as_ref(), &state.config, effects);
+    }
 }
 
 fn apply_incoming_event(state: &mut State, event: Event) -> Vec<Effect> {
@@ -4457,6 +4525,9 @@ fn clear_hub_derived_state(state: &mut State) {
     state.cover_confirm = None;
     state.drag_origin.clear();
     state.cover_drag.clear();
+    state.group_editor = LightGroupEditor::default();
+    state.expanded_groups.clear();
+    state.group_drag = None;
     state.devices.clear_hub_state();
     state.manage.clear_hub_state();
     state.rooms.clear_hub_state();

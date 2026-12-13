@@ -2,7 +2,7 @@
 //! Developer area that holds the raw paths, message types and permissions behind closed
 //! disclosures.
 
-use rune::{Align, Color, El, ScrollSpec, col, el, icon, row, text};
+use rune::{Align, Color, ColorScheme, El, ScrollSpec, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Switch};
 use rune_theme_opencode::icons;
 
@@ -23,7 +23,7 @@ pub(super) fn system_view(s: &State, k: &Kit, dark: bool, _overlays: &mut Vec<El
             .center_y()
             .gap(2.0)
             .padding(2.0)
-            .radius(14.0)
+            .radius(17.0)
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_muted),
         |r, tab| {
@@ -34,12 +34,12 @@ pub(super) fn system_view(s: &State, k: &Kit, dark: bool, _overlays: &mut Vec<El
                     .label(tab.label())
                     .checked(active)
                     .focusable(true)
-                    .h(24.0)
+                    .h(28.0)
                     .px(tab_px)
                     .center()
-                    .radius(12.0)
+                    .radius(14.0)
                     .fill(if active {
-                        k.c.layer_03
+                        k.c.icon_accent.alpha(0.16)
                     } else {
                         Color::TRANSPARENT
                     })
@@ -51,8 +51,8 @@ pub(super) fn system_view(s: &State, k: &Kit, dark: bool, _overlays: &mut Vec<El
                     .on_press_tx(move |s: &mut State, tx| dispatch(s, Msg::SelectSystemTab(tab), tx))
                     .child(
                         text(tab.label())
-                            .font(k.ty.text_xsmall)
-                            .color(if active { k.c.text_base } else { k.c.text_muted })
+                            .font(k.ty.text_xsmall_medium)
+                            .color(if active { k.c.text_accent } else { k.c.text_muted })
                             .a11y_hidden(),
                     ),
             )
@@ -95,9 +95,9 @@ pub(super) fn card(k: &Kit, key: &str) -> El {
         .key(key)
         .w_full()
         .fill(k.c.layer_01)
-        .radius(14.0)
+        .radius(18.0)
         .border(1.0, k.c.border_muted)
-        .clip_rounded(14.0)
+        .clip_rounded(18.0)
 }
 
 /// Choices about how this app shows things. Saved on this device, not on the hub.
@@ -139,7 +139,25 @@ fn general_section(s: &State, k: &Kit) -> El {
             )
         },
     );
-    let units = card(k, "general-card").child(
+    let mut appearance = row().role("radiogroup").label("Appearance")
+        .center_y().padding(3.0).radius(20.0).fill(k.c.layer_02);
+    for (label, scheme, active) in [("Light", ColorScheme::Light, !k.dark), ("Dark", ColorScheme::Dark, k.dark)] {
+        appearance = appearance.child(
+            el().key(format!("appearance-{label}")).role("radio").label(label)
+                .checked(active).focusable(true).h(34.0).px(16.0).radius(17.0).center()
+                .fill(if active { k.c.layer_03 } else { Color::TRANSPARENT })
+                .hover(k.c.hover)
+                .on_press_tx(move |s: &mut State, tx| dispatch(s, Msg::SetColorScheme(scheme), tx))
+                .child(text(label).font(k.ty.ui_medium)
+                    .color(if active { k.c.text_base } else { k.c.text_muted }).a11y_hidden()),
+        );
+    }
+    let units = card(k, "general-card")
+        .child(row().w_full().px(18.0).py(10.0).center_y().justify_between()
+            .child(text("Appearance").font(k.ty.ui_medium).color(k.c.text_base))
+            .child(appearance))
+        .child(el().w_full().h(1.0).fill(k.c.border_muted))
+        .child(
         row()
             .key("general-temperature")
             .w_full()

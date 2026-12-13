@@ -667,7 +667,11 @@ mod native {
                 // Only paces the next pairing poll; the state machine drops a stale answer.
                 std::thread::sleep(Duration::from_millis(call.delay_ms));
             }
-            let timeout = if matches!(call.op, AdminOp::CommissionBulb(_)) { 50 } else { 30 };
+            let timeout = match call.op {
+                AdminOp::CommissionBulb(None) => 125,
+                AdminOp::CommissionBulb(Some(_)) => 50,
+                _ => 30,
+            };
             let http = agent(Duration::from_secs(timeout));
             let url = format!("{}{}", config.base_url.trim_end_matches('/'), call.path);
             let mut req = http

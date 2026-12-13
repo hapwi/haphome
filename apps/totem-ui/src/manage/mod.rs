@@ -75,7 +75,7 @@ pub enum AdminOp {
     Found,
     Settings(String),
     Add(String),
-    CommissionBulb(String),
+    CommissionBulb(Option<String>),
     StartPairing(String),
     PollPairing(String),
     ContinuePairing(String),
@@ -334,6 +334,7 @@ pub enum ManageMsg {
     Choose(String),
     /// Opens the form for one device found on the network, prefilled.
     AddFound(String),
+    AddBluetooth,
     SetToggle {
         target: FormTarget,
         key: String,
@@ -479,6 +480,32 @@ pub fn update(state: &mut State, msg: ManageMsg) -> Vec<Effect> {
             Some(entry) => begin_add(state, entry, &Map::new(), None),
             None => Vec::new(),
         },
+        ManageMsg::AddBluetooth => {
+            if matter_controller(state).is_none() {
+                return Vec::new();
+            }
+            let entry = serde_json::from_value(json!({
+                "id":"bluetooth", "name":"Set up a Matter light",
+                "summary":"For a new Matter over Wi-Fi light near your Linux hub. Put one light in setup mode. For a light already in Apple Home, use Found on your network instead.",
+                "connection":"local", "add":"form", "state":"not_added",
+                "fields":[
+                    {"key":"name","kind":"text","label":"Light name","required":true},
+                    {"key":"code","kind":"secret","label":"Matter setup code","required":true,
+                     "help":"Enter the 11 or 21 digits printed beside the Matter logo."},
+                    {"key":"ssid","kind":"text","label":"Wi-Fi network name","required":true,
+                     "help":"Use a network the bulb supports, usually 2.4 GHz."},
+                    {"key":"password","kind":"secret","label":"Wi-Fi password","required":true,
+                     "help":"Sent to the light during setup. HapHome does not save it in the integration settings."},
+                    {"key":"country","kind":"text","label":"Country code","required":true,
+                     "help":"Enter two letters, such as US or GB, for local Wi-Fi settings."}
+                ]
+            })).expect("static Bluetooth setup form");
+            let effects = begin_add(state, entry, &Map::new(), None);
+            if let Some(adding) = state.manage.adding.as_mut() {
+                adding.from_found = true;
+            }
+            effects
+        }
         ManageMsg::AddFound(found_id) => {
             let Some(found) = state.manage.found.iter().find(|f| f.found_id == found_id).cloned()
             else {
@@ -767,7 +794,7 @@ pub fn not_addable_reason(entry: &CatalogEntry) -> Option<String> {
     }
 }
 
-fn matter_controller(state: &State) -> Option<String> {
+pub(crate) fn matter_controller(state: &State) -> Option<String> {
     state.things.iter()
         .filter(|thing| ["matter.nodes@1", "matter.commission@1"].iter()
             .all(|schema| thing.schemas_accepted.iter().any(|s| s == schema)))
@@ -796,23 +823,53 @@ fn submit(state: &mut State) -> Vec<Effect> {
     if !is_safe_path_segment(&id) {
         return Vec::new();
     }
-    if id == "nanoleaf" && let Some(raw) = values.get("code").and_then(Value::as_str) {
-        let (Some(path), Some(found_id)) = (controller, adding.found_id.clone()) else {
+    let bluetooth = id == "bluetooth";
+    if (bluetooth || id == "nanoleaf") && let Some(raw) = values.get("code").and_then(Value::as_str) {
+        let Some(path) = controller else {
             adding.error = Some("The Matter controller is unavailable. Check the hub and try again.".to_owned());
             return Vec::new();
         };
         let code: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
         if !matches!(code.len(), 11 | 21) || !code.bytes().all(|b| b.is_ascii_digit()) {
-            adding.error = Some("Enter the temporary Matter code from this bulb’s pairing mode in Apple Home.".to_owned());
+            adding.error = Some(if bluetooth {
+                "Enter the printed Matter setup code. HomeKit codes have only eight digits."
+            } else {
+                "Enter the temporary Matter code from this bulb’s pairing mode in Apple Home."
+            }.to_owned());
             return Vec::new();
         }
+        let mut payload = json!({"name": values.get("name"), "code": code});
+        if bluetooth {
+            let url = &state.config.base_url;
+            if !url.starts_with("https://") && !crate::connection::is_loopback(url) {
+                adding.error = Some("Open HapHome on the hub or over HTTPS to enter a Wi-Fi password.".to_owned());
+                return Vec::new();
+            }
+            let country = values["country"].as_str().unwrap_or_default().to_ascii_uppercase();
+            let ssid = values["ssid"].as_str().unwrap_or_default();
+            let password = values["password"].as_str().unwrap_or_default();
+            if country.len() != 2 || !country.bytes().all(|c| c.is_ascii_uppercase())
+                || ssid.len() > 32 || !(8..=63).contains(&password.len()) {
+                adding.error = Some("Use a two-letter country code, a network name of up to 32 bytes and a password of 8 to 63 bytes.".to_owned());
+                return Vec::new();
+            }
+            payload["wifi"] = json!({"ssid":ssid,"password":password,"country":country});
+        } else {
+            payload["host"] = values["host"].clone();
+        }
         adding.stage = AddStage::Sending;
-        return vec![call(AdminOp::CommissionBulb(found_id), AdminMethod::Post, "/v1/requests".to_owned(),
+        adding.form.forget_secrets();
+        vec![call(AdminOp::CommissionBulb(adding.found_id.clone()), AdminMethod::Post, "/v1/requests".to_owned(),
             Some(json!({
-                "path": path, "schema": "matter.commission@1", "deadline_ms": 45000,
-                "payload": {"host": values.get("host"), "name": values.get("name"), "code": code}
-            })))];
+                "path": path, "schema": "matter.commission@1", "deadline_ms": if bluetooth {120000} else {45000},
+                "payload": payload
+            })))]
+    } else {
+        submit_integration(adding, id, values)
     }
+}
+
+fn submit_integration(adding: &mut Adding, id: String, values: Map<String, Value>) -> Vec<Effect> {
     let body = json!({ "values": values, "found_id": adding.found_id });
     adding.stage = AddStage::Sending;
     let (op, path) = if adding.entry.add == AddKind::Pairing {
@@ -1085,13 +1142,13 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
         }
         AdminOp::CommissionBulb(found_id) => {
             let Some(adding) = state.manage.adding.as_mut().filter(|a| {
-                a.stage == AddStage::Sending && a.found_id.as_ref() == Some(&found_id)
+                a.stage == AddStage::Sending && a.found_id == found_id && matches!(a.entry.id.as_str(), "bluetooth" | "nanoleaf")
             }) else {
                 return Vec::new();
             };
             adding.form.forget_secrets();
             if matches!(&result, Ok(body) if body["outcome"]["payload"]["node_id"].is_u64()) {
-                state.manage.found.retain(|f| f.found_id != found_id);
+                state.manage.found.retain(|f| Some(&f.found_id) != found_id.as_ref());
                 state.manage.adding = None;
                 state.manage.page = Page::List;
                 state.manage.notice = Some("Light added. Open Home to choose its room.".to_owned());
@@ -1101,6 +1158,14 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
             adding.error = Some(match result {
                 Err(failure) if failure.status == 403 => "Only the hub owner can pair Matter devices.",
                 Err(failure) if failure.status == 0 => "The hub did not reply. Check Home before trying again.",
+                _ if found_id.is_none() => match result.as_ref().ok()
+                    .and_then(|b| b["outcome"]["payload"]["code"].as_str()) {
+                    Some("bluetooth_unavailable") => "Check that Bluetooth is on and BlueZ is running on the Linux hub.",
+                    Some("bluetooth_not_found") => "No matching bulb nearby. Check setup mode and the printed Matter code.",
+                    Some("ambiguous_matter_device") => "Several bulbs match. Put only one in setup mode at a time.",
+                    Some("invalid_code") => "Check the printed Matter code and try again.",
+                    _ => "Setup did not finish. Check the bulb’s setup mode, Wi-Fi details and distance from the hub.",
+                },
                 _ => "Could not pair this light. Check the bulb is on and use a fresh code from Turn On Pairing Mode in Apple Home.",
             }.to_owned());
             Vec::new()
@@ -1637,6 +1702,35 @@ mod tests {
         m(&mut s, ManageMsg::Submit);
         refuse(&mut s, AdminOp::Add("mqtt".to_owned()), 409, r#"{"error":{"code":"vault_off","message":"Turn on the vault to save passwords."}}"#);
         assert_eq!(s.manage.adding.as_ref().unwrap().error.as_deref(), Some("Turn on the vault to save passwords."));
+    }
+
+    #[test]
+    fn bluetooth_uses_the_ephemeral_controller_request_and_clears_the_form() {
+        let mut s = loaded();
+        let controller = serde_json::from_value(json!({
+            "thing_id": {"id": "controller", "generation": 1}, "primary_path": "/matter/controller",
+            "schemas_accepted": ["matter.nodes@1", "matter.commission@1"]
+        })).unwrap();
+        assert!(!crate::state::is_home_thing(&controller));
+        s.things.push(controller);
+        m(&mut s, ManageMsg::AddBluetooth);
+        for (key, value) in [("name","Lamp"), ("ssid","Example"), ("country","gb"),
+                             ("password","example-password"), ("code","1234-567-8901")] {
+            *s.manage.edit_for(FormTarget::Add, key) = TextEdit::new(value);
+        }
+        s.config.base_url = "http://example.org".to_owned();
+        assert!(m(&mut s, ManageMsg::Submit).is_empty());
+        s.config.base_url = "https://example.org".to_owned();
+        let fx = m(&mut s, ManageMsg::Submit);
+        let sent = calls(&fx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, AdminOp::CommissionBulb(None));
+        let body = sent[0].3.as_ref().unwrap();
+        assert_eq!(body["schema"], "matter.commission@1");
+        assert_eq!(body["payload"]["wifi"]["country"], "GB");
+        assert!(body["payload"].get("host").is_none());
+        assert!(s.manage.edit_for(FormTarget::Add, "password").text.is_empty());
+        assert!(s.manage.edit_for(FormTarget::Add, "code").text.is_empty());
     }
 
     #[test]

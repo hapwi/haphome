@@ -32,7 +32,7 @@ pub(super) const fn ty_label() -> TextStyle {
 
 const STEP_CAP: f32 = 26.0;
 
-fn send(path: &str, action: DeviceAction) -> impl Fn(&mut State, &mut Tx) + 'static {
+pub(super) fn send(path: &str, action: DeviceAction) -> impl Fn(&mut State, &mut Tx) + 'static {
     let path = path.to_owned();
     move |s: &mut State, tx: &mut Tx| {
         dispatch(
@@ -854,7 +854,7 @@ pub(super) fn failure_line(k: &Kit, dark: bool, path: &str, message: &str) -> El
 }
 
 /// Colours offered on a colour bulb: hue, saturation, and the theme scale that previews it.
-const SWATCHES: [(&str, f64, &str); 7] = [
+pub(super) const SWATCHES: [(&str, f64, &str); 7] = [
     ("Red", 5.0, "coral"),
     ("Orange", 32.0, "amber"),
     ("Yellow", 52.0, "solaris"),
@@ -865,7 +865,7 @@ const SWATCHES: [(&str, f64, &str); 7] = [
 ];
 
 /// White temperatures offered on a tunable bulb.
-const WHITES: [(&str, u32); 4] = [("Candle", 2200), ("Warm", 2700), ("Neutral", 4000), ("Daylight", 6500)];
+pub(super) const WHITES: [(&str, u32); 4] = [("Candle", 2200), ("Warm", 2700), ("Neutral", 4000), ("Daylight", 6500)];
 
 fn details(s: &State, k: &Kit, dark: bool, path: &str, name: &str, view: &DeviceView) -> Vec<El> {
     let busy = s.devices.pending.contains_key(path);

@@ -2,6 +2,8 @@
 //! UDP, and `totem-adapter-vault`.
 
 pub mod adapter;
+#[cfg(target_os = "linux")]
+mod bluetooth;
 mod discovery;
 pub mod manage;
 pub mod project;

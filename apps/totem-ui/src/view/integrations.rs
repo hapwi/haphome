@@ -160,7 +160,7 @@ fn list_page(s: &State, k: &Kit, dark: bool) -> El {
             blocked.is_some(),
             send(ManageMsg::OpenPicker),
         ));
-    if let Some(reason) = blocked {
+    if let Some(reason) = blocked.as_ref() {
         add_row = add_row.child(
             text(reason)
                 .key("integrations-add-blocked")
@@ -213,6 +213,16 @@ fn list_page(s: &State, k: &Kit, dark: bool) -> El {
                 .child(section_heading(k, "Found on your network"))
                 .child(found),
         );
+    }
+    if blocked.is_none() && crate::manage::matter_controller(s).is_some() {
+        let setup = pill_action_button_compact(
+            k, dark, "bluetooth-setup".to_owned(), "Set up with Bluetooth",
+            Some(&icons::PLUS), false, false, send(ManageMsg::AddBluetooth),
+        );
+        if k.narrow {
+            return section.child(add_row).child(setup);
+        }
+        add_row = add_row.child(setup);
     }
     section.child(col().w_full().pt(8.0).child(add_row))
 }

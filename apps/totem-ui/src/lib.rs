@@ -684,6 +684,62 @@ mod tests {
                 assert_eq!(rt.state.latest_value(path, "switch@1"), Some(&serde_json::json!({"on": on})));
             }
         }
+        let (x, y) = rt.find(&format!("dimmer-room-{room}")).expect("shared dimmer");
+        rt.pointer_down(x, y);
+        rt.pointer_move(x + 10.0, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.group_drag.is_some());
+        assert_eq!(rt.state.latest_value(lamp, "brightness@1"), Some(&serde_json::json!({"level": 0.55})));
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.group_drag.is_none());
+        for path in [lamp, second] {
+            assert_eq!(rt.state.latest_value(path, "brightness@1"), Some(&serde_json::json!({"level": 0.5})));
+        }
+        let (x, y) = rt.find(&format!("group-details-room-{room}")).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.find(&format!("dimmer-{second}")).is_some());
+    }
+
+    #[test]
+    fn custom_light_group_survives_relaunch_and_can_be_ungrouped() {
+        let mut rt = make_runtime(true);
+        for key in ["home-add", "home-create-group"] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.group_editor.open);
+        rt.state.group_editor.name = rune::TextEdit::new("Evening");
+        assert!(!rt.state.group_ready());
+        let members: Vec<_> = rt.state.things.iter().filter_map(|t| {
+            let key = format!("group-choice-{}", t.primary_path);
+            rt.find(&key).map(|_| key)
+        }).take(2).collect();
+        assert_eq!(members.len(), 2);
+        for key in members {
+            let (x, y) = rt.find(&key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(rt.state.group_ready());
+        let effects = update(&mut rt.state, Msg::SaveLightGroup);
+        let [crate::state::Effect::SavePreferences(prefs)] = effects.as_slice() else { panic!() };
+        let mut fresh = make_runtime(true);
+        fresh.state.apply_preferences(&crate::connection::Preferences::from_file_text(&prefs.to_file_text()));
+        fresh.invalidate();
+        fresh.frame(1.0 / 60.0);
+        for key in ["group-details-custom-Evening", "edit-custom-Evening", "group-remove"] {
+            let (x, y) = fresh.find(key).unwrap_or_else(|| panic!("{key}"));
+            fresh.pointer_down(x, y);
+            fresh.pointer_up(x, y);
+            fresh.frame(1.0 / 60.0);
+        }
+        assert!(fresh.find("group-tile-custom-Evening").is_none());
     }
 
     #[test]
@@ -752,6 +808,10 @@ mod tests {
     fn home_defaults_to_grid_and_toggles_cleanly_between_grid_and_list() {
         let mut rt = make_runtime(true);
         assert_eq!(rt.state.home_layout, HomeLayout::Grid);
+        let (x, y) = rt.find("home-more").expect("Home options");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
         assert!(rt.find("home-layout-Grid").is_some());
         assert!(rt.find("home-layout-List").is_some());
         assert!(rt.find("home-layout-Floorplan").is_none());
@@ -764,6 +824,10 @@ mod tests {
         assert_eq!(rt.state.home_layout, HomeLayout::List);
         assert!(rt.find("home-room-grid").is_none());
 
+        let (x, y) = rt.find("home-more").expect("Home options");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
         let (gx, gy) = rt.find("home-layout-Grid").expect("Grid layout toggle");
         rt.pointer_down(gx, gy);
         rt.pointer_up(gx, gy);
@@ -2298,7 +2362,7 @@ mod tests {
     fn the_appearance_is_a_saved_setting() {
         let mut s = State::default();
         assert_eq!(s.color_scheme, ColorScheme::Dark);
-        let effects = update(&mut s, Msg::ToggleColorScheme);
+        let effects = update(&mut s, Msg::SetColorScheme(ColorScheme::Light));
         let [crate::state::Effect::SavePreferences(prefs)] = effects.as_slice() else {
             panic!("the choice is saved: {effects:?}")
         };

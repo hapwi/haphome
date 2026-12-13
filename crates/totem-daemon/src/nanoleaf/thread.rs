@@ -86,7 +86,7 @@ async fn exchange(
                     ResponseType::Content | ResponseType::Changed | ResponseType::Created
                 )
             ) {
-                return Err(AUTH);
+                return Err("Thread light declined the request. Wait for any firmware update to finish and check the bulb address.");
             }
             return Ok(response.payload);
         }
@@ -165,9 +165,9 @@ impl Session {
     }
 
     pub(super) async fn pair(ip: IpAddr, pin: &str) -> Result<String> {
-        let digits = Zeroizing::new(pin.replace('-', ""));
+        let digits = Zeroizing::new(pin.replace(['-', ' '], ""));
         if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(AUTH);
+            return Err("Enter the eight digits beside the HomeKit icon for this bulb.");
         }
         let mut session = Self::open(ip).await?;
         let token = session.authenticate(0x103, digits.as_bytes()).await?;

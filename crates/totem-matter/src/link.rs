@@ -62,6 +62,7 @@ enum Security {
 pub(crate) struct Link {
     security: Security,
     mrp: MrpEngine,
+    ordered: bool,
 }
 
 /// The MRP timing a peer advertised, with spec defaults for what it left out.
@@ -96,6 +97,7 @@ impl Link {
                 source,
                 destination,
             },
+            ordered: false,
             mrp: MrpEngine::new(config, first_counter, jitter_seed),
         }
     }
@@ -119,6 +121,7 @@ impl Link {
                 keys,
                 identity,
             },
+            ordered: false,
             mrp: MrpEngine::new(config, first_counter, jitter_seed),
         }
     }
@@ -239,6 +242,12 @@ impl Link {
         out
     }
 
+    /// BTP already provides ordered delivery and acknowledgements.
+    pub(crate) fn ordered(mut self, ordered: bool) -> Self {
+        self.ordered = ordered;
+        self
+    }
+
     /// Sends one message on `exchange`, reliably (R flag) when `reliable`.
     pub(crate) fn send(
         &mut self,
@@ -255,7 +264,7 @@ impl Link {
                 exchange,
                 protocol,
                 opcode,
-                reliable,
+                reliable: reliable && !self.ordered,
                 payload,
             },
         })?;

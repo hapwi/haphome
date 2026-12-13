@@ -847,3 +847,34 @@ fn commissioning_supports_custom_and_empty_fabric_label() {
     assert!(!saw_label_step, "empty fabric label should skip UpdateFabricLabel");
     assert_eq!(empty_world.node.fabric_label(), Some(""));
 }
+
+#[test]
+fn bluetooth_provisions_only_after_attestation_and_finishes_over_ip() {
+    for trusted in [false, true] {
+        let mut world = World::new(52, trusted);
+        world.node.set_attribute(at(EndpointId::new(0), ClusterId::new(0x31), 0), TlvValue::UInt(1));
+        let wifi = totem_matter::controller::WifiNetwork::new("Example", "example-password", "GB").unwrap();
+        world.feed(ControllerInput::CommissionWifi {
+            request: RequestId(1),
+            address: world.address.clone(),
+            payload: manual(PASSCODE, 3840),
+            wifi,
+        });
+        world.run_for(500, 50);
+        let reached = |step| world.log.iter().any(|event| matches!(
+            event, ControllerOutput::CommissionProgress { step: actual, .. } if step == *actual
+        ));
+        assert_eq!(reached(CommissionStep::AddingWifi), trusted);
+        assert!(records(&world.log).is_empty());
+        if trusted {
+            assert!(reached(CommissionStep::FindingWifi));
+            world.address = PeerAddress::new("sim-wifi").unwrap();
+            world.feed(ControllerInput::WifiResult { request: RequestId(1), address: Some(world.address.clone()) });
+            world.run_for(500, 50);
+            assert!(matches!(reply(&world.log, 1), Ok(ControllerReply::Commissioned { .. })));
+            assert_eq!(records(&world.log)[0].address, world.address);
+        } else {
+            assert!(reply(&world.log, 1).is_err());
+        }
+    }
+}

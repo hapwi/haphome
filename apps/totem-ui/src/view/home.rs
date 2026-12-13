@@ -4,8 +4,10 @@
 //! calm inline pending requests at the top, crisp tactile pill controls aligned onto
 //! one strict vertical spine, and zero developer clutter.
 
-use rune::{Color, El, ScrollSpec, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Switch, TextInput};
+mod groups;
+
+use rune::{Color, El, Icon, TextStyle, ScrollSpec, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Dialog, Switch, TextInput};
 use rune_theme_opencode::icons;
 use serde_json::Value;
 
@@ -14,14 +16,14 @@ use crate::state::{
     HomeLayout, Msg, PendingApproval, Section, State, dispatch,
 };
 use crate::view::controls::{
-    CoverBadgeTone, cover_position_pill, cover_status_badge_keyed, dimmer_pill,
+    DimmerTarget, CoverBadgeTone, cover_position_pill, cover_status_badge_keyed, dimmer_pill,
     pill_action_button, pill_action_button_compact, thermostat_pill,
 };
 use crate::devices::model::{DeviceKind, Presence, Tone};
 use crate::view::controls_devices;
 use crate::view::{
     Kit, error_banner, signal_danger, signal_warn, ty_device_title, ty_mono_strong,
-    ty_section_title, workspace_header,
+    workspace_header,
 };
 
 const CONTROL_SLOT_GRID: f32 = 184.0;
@@ -32,8 +34,9 @@ pub(super) const NARROW_WIDTH: f32 = 720.0;
 /// Below this window width a two-column room grid no longer fits beside the rail.
 const ONE_COLUMN_WIDTH: f32 = 1000.0;
 
-pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
-    let groups = s.grouped_things();
+pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32, overlays: &mut Vec<El>) -> El {
+    let mut groups = s.grouped_things();
+    groups::dialogs(s, k, window_w, overlays);
     let pending = s.filtered_approvals();
     let narrow = k.narrow;
     // `selected_room` already holds a human room label, so merged rooms title correctly.
@@ -44,71 +47,33 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
         .iter()
         .filter(|(label, _)| label != crate::rooms::NO_ROOM)
         .count();
+    let content_w = window_w - if narrow { 0.0 } else { super::RAIL_WIDTH + 1.0 } - k.page_gutter() * 2.0;
     let use_grid = s.home_layout == HomeLayout::Grid
         && s.selected_room.is_none()
         && named_rooms > 1
+        && groups.iter().any(|(_, items)| items.iter().any(|t| !accepts_schema(t, "brightness")))
         && window_w >= ONE_COLUMN_WIDTH;
 
-    let layout_toggle = HomeLayout::ALL.into_iter().fold(
-        row()
-            .key("home-layout-toggle")
-            .role("radiogroup")
-            .label("Home layout")
-            .center_y()
-            .gap(2.0)
-            .padding(2.0)
-            .radius(14.0)
-            .fill(k.c.layer_01)
-            .border(1.0, k.c.border_muted),
-        |r, mode| {
-            let active = s.home_layout == mode;
-            r.child(
-                el().key(format!("home-layout-{}", mode.label()))
-                    .role("radio")
-                    .label(mode.label())
-                    .checked(active)
-                    .focusable(true)
-                    .h(24.0)
-                    .px(11.0)
-                    .center()
-                    .radius(12.0)
-                    .fill(if active {
-                        k.c.layer_03
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .hover(if active {
-                        Color::TRANSPARENT
-                    } else {
-                        k.c.hover
-                    })
-                    .on_press_tx(move |s: &mut State, tx| {
-                        dispatch(s, Msg::SetHomeLayout(mode), tx);
-                    })
-                    .child(
-                        text(mode.label())
-                            .font(k.ty.text_xsmall)
-                            .color(if active { k.c.text_base } else { k.c.text_muted })
-                            .a11y_hidden(),
-                    ),
-            )
-        },
-    );
-
-    let trailing = row()
-        .key("home-hdr-controls")
-        .center_y()
-        .gap(10.0)
-        .child(layout_toggle)
-        .child(
-            TextInput::new(&s.thing_search)
-                .label("Search home")
-                .placeholder(if narrow { "Search" } else { "Search rooms or devices…" })
-                .width(Some(if narrow { 120.0 } else { 212.0 }))
-                .on_edit(|s: &mut State| &mut s.thing_search)
-                .build(k)
-                .key("home-search"),
-        );
+    if s.home_options_open {
+        home_options(s, k, window_w, overlays);
+    }
+    let round = |key: &str, label: &str, glyph: &'static Icon| {
+        el().key(key.to_owned()).role("button").label(label.to_owned()).focusable(true)
+            .w(44.0).h(44.0).center().radius(22.0)
+            .fill(Color::WHITE.alpha(if dark { 0.11 } else { 0.54 }))
+            .border(1.0, Color::WHITE.alpha(if dark { 0.10 } else { 0.38 }))
+            .hover(k.c.hover).press(k.c.pressed)
+            .child(icon(glyph, 22.0).color(k.c.text_base).a11y_hidden())
+    };
+    static MORE: Icon = Icon {
+        name: "home-more", view: 24.0,
+        body: r#"<g fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></g>"#,
+    };
+    let trailing = row().key("home-hdr-controls").center_y().gap(8.0)
+        .child(round("home-add", "Add", &icons::PLUS)
+            .on_press_tx(|s: &mut State, tx| { tx.instant(); s.group_editor.adding = true; }))
+        .child(round("home-more", "Home options", &MORE).expanded(s.home_options_open)
+            .on_press_tx(|s: &mut State, tx| { tx.instant(); s.home_options_open = true; }));
 
     let mut body = col()
         .key("home-body")
@@ -143,9 +108,28 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
         body = body.child(line);
     }
 
-    if groups.is_empty() && s.home_things_count() == 0 {
+    let mut grouped = false;
+    if s.home_layout == HomeLayout::Grid && s.thing_search.text.trim().is_empty()
+        && let Some(saved) = s.saved_groups()
+    {
+        for (name, members) in saved {
+            let lights: Vec<_> = groups.iter().flat_map(|(_, items)| items.iter().copied())
+                .filter(|t| members.contains(&t.primary_path) && groups::dimmable(s, t)).collect();
+            // Never apply a group command to an invisible subset in a filtered room.
+            if s.selected_room.is_some() && lights.len() != members.len() {
+                continue;
+            }
+            body = body.child(groups::tile(s, k, name, &lights, content_w, Some(members)));
+            grouped = true;
+            for (_, items) in &mut groups {
+                items.retain(|t| !lights.iter().any(|l| l.primary_path == t.primary_path));
+            }
+        }
+        groups.retain(|(_, items)| !items.is_empty());
+    }
+    if !grouped && groups.is_empty() && s.home_things_count() == 0 {
         body = body.child(crate::view::empty::no_devices(s, k, dark));
-    } else if groups.is_empty() {
+    } else if !grouped && groups.is_empty() {
         body = body.child(
             col()
                 .key("home-empty")
@@ -167,7 +151,7 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
                         .wrap(),
                 ),
         );
-    } else if use_grid {
+    } else if use_grid && !groups.is_empty() {
         // Balanced 2-column Room Layout Grid (greedily places each room in the shorter column).
         // Devices in no room stay together, last, in the shorter column, so every card on the
         // grid is the same width.
@@ -187,7 +171,7 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
 
         for (room_prefix, items) in sorted {
             let weight = items.len() + 1;
-            let section_el = room_section(s, k, dark, &room_prefix, &items, CONTROL_SLOT_GRID);
+            let section_el = room_section(s, k, dark, &room_prefix, &items, CONTROL_SLOT_GRID, (content_w - 18.0) / 2.0);
             if left_weight <= right_weight {
                 left_col = left_col.child(section_el);
                 left_weight += weight;
@@ -198,7 +182,7 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
         }
 
         if let Some((label, items)) = no_room {
-            let section_el = room_section(s, k, dark, &label, &items, CONTROL_SLOT_GRID);
+            let section_el = room_section(s, k, dark, &label, &items, CONTROL_SLOT_GRID, (content_w - 18.0) / 2.0);
             if left_weight <= right_weight {
                 left_col = left_col.child(section_el);
             } else {
@@ -227,20 +211,109 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool, window_w: f32) -> El {
                 } else {
                     CONTROL_SLOT_LIST
                 },
+                content_w,
             ));
         }
     }
 
-    let page_title = active_room.as_deref().unwrap_or("Home");
+    let page_title = active_room.as_deref().map(title_case_word).unwrap_or_else(|| "Home".to_owned());
 
     col()
         .key("home-pane")
+        .linear_gradient(2.58, if dark {
+            [(0.0, super::rgb(0x53413a)), (0.46, super::rgb(0x332c2b)), (1.0, super::rgb(0x201f22))]
+        } else {
+            [(0.0, super::rgb(0xf4dec7)), (0.46, super::rgb(0xf3ebe2)), (1.0, super::rgb(0xe6e4e2))]
+        })
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(workspace_header(k, page_title, trailing))
+        .child(if narrow {
+            super::compact_header(k, &page_title, trailing, true)
+        } else {
+            workspace_header(k, &page_title, trailing)
+        })
+        .children((s.home_search_open || !s.thing_search.text.is_empty()).then(|| {
+            row().w_full().px(k.page_gutter()).pt(6.0).center_y().gap(6.0)
+                .child(el().grow(1.0).min_w(0.0).child(
+                    TextInput::new(&s.thing_search).label("Search home").placeholder("Search rooms or devices")
+                        .on_edit(|s: &mut State| &mut s.thing_search).build(k).key("home-search")))
+                .child(Button::new("Cancel").variant(ButtonVariant::GhostMuted)
+                    .on_press(|s: &mut State| {
+                        s.thing_search = rune::TextEdit::new("");
+                        s.home_search_open = false;
+                    }).build(k).key("home-search-cancel"))
+        }))
         .children(error_banner(s, k))
         .child(body)
+}
+
+fn home_options(s: &State, k: &Kit, window_w: f32, overlays: &mut Vec<El>) {
+    let layout_toggle = HomeLayout::ALL.into_iter().fold(
+        row()
+            .key("home-layout-toggle")
+            .w_full()
+            .role("radiogroup")
+            .label("Home layout")
+            .center_y()
+            .gap(2.0)
+            .padding(2.0)
+            .radius(20.0)
+            .fill(k.c.layer_01)
+            .border(1.0, k.c.border_muted),
+        |r, mode| {
+            let active = s.home_layout == mode;
+            r.child(
+                el().key(format!("home-layout-{}", mode.label()))
+                    .role("radio")
+                    .label(mode.label())
+                    .checked(active)
+                    .focusable(true)
+                    .h(36.0)
+                    .grow(1.0)
+                    .center()
+                    .radius(18.0)
+                    .fill(if active {
+                        k.c.icon_accent.alpha(0.16)
+                    } else {
+                        Color::TRANSPARENT
+                    })
+                    .hover(if active {
+                        Color::TRANSPARENT
+                    } else {
+                        k.c.hover
+                    })
+                    .on_press_tx(move |s: &mut State, tx| {
+                        s.home_options_open = false;
+                        dispatch(s, Msg::SetHomeLayout(mode), tx);
+                    })
+                    .child(
+                        text(mode.label())
+                            .font(k.ty.text_xsmall_medium)
+                            .color(if active { k.c.text_accent } else { k.c.text_muted })
+                            .a11y_hidden(),
+                    ),
+            )
+        },
+    );
+
+    let content = col().w_full().px(16.0).pb(16.0).gap(10.0)
+        .child(layout_toggle)
+        .child(Button::new("Search rooms and devices").variant(ButtonVariant::GhostMuted)
+            .on_press(|s: &mut State| {
+                s.home_options_open = false;
+                s.home_search_open = true;
+            }).build(k).key("home-open-search"))
+        .child(Button::new("Home settings").variant(ButtonVariant::GhostMuted)
+            .on_press_tx(|s: &mut State, tx| {
+                s.home_options_open = false;
+                dispatch(s, Msg::SelectSystemTab(crate::state::SystemTab::General), tx);
+                dispatch(s, Msg::SelectSection(Section::System), tx);
+            }).build(k).key("home-settings"));
+    Dialog::new("home-options", "Home options").open(true).fit()
+        .width((window_w - 32.0).clamp(240.0, 340.0))
+        .on_close(|s: &mut State| s.home_options_open = false)
+        .child(content).build(k, overlays);
 }
 
 fn integration_notice(s: &State, k: &Kit, dark: bool) -> Option<El> {
@@ -453,24 +526,39 @@ fn room_section(
     prefix: &str,
     items: &[&ThingRecord],
     control_slot_w: f32,
+    width: f32,
 ) -> El {
+    if s.home_layout == HomeLayout::Grid && prefix != crate::rooms::NO_ROOM
+        && s.thing_search.text.trim().is_empty() && items.len() >= 2
+        && items.iter().all(|t| groups::dimmable(s, t))
+    {
+        return groups::tile(s, k, prefix, items, width, None);
+    }
     // `grouped_things` keys groups by human room name, so rooms merged across adapters
     // render one heading.
     let mut heading = row().w_full().center_y().gap(8.0).child(
-        text(prefix.to_owned()).font(ty_section_title()).color(k.c.text_base)
+        text(title_case_word(prefix)).font(TextStyle::new(20.0, 650.0).lh(26.0).tracking(-0.5)).color(k.c.text_base)
             .grow(1.0).min_w(0.0).truncate(),
     );
     // Only offer a whole-room action when the complete room is visible.
     if prefix != crate::rooms::NO_ROOM && s.thing_search.text.trim().is_empty() {
         let lights = room_lights(s, items);
         if !lights.is_empty() {
-            let any_on = lights.iter().any(|path| {
+            let lit = lights.iter().filter(|path| {
                 s.latest_value(path, "switch@1").and_then(|v| v["on"].as_bool()) == Some(true)
-            });
+            }).count();
+            let label = if lit == 0 { "All off".to_owned() } else { format!("{lit} of {} on", lights.len()) };
+            let switch = power_switch(k, format!("room-lights-{prefix}"), format!("{prefix} lights"), lights, lit > 0);
             heading = heading
-                .child(text("Room lights").font(k.ty.text_xsmall_medium).color(k.c.text_base))
-                .child(power_switch(k, format!("room-lights-{prefix}"), format!("{prefix} lights"), lights, any_on));
+                .child(text(label).font(k.ty.text_xsmall_medium).color(k.c.text_muted))
+                .child(if s.showing_stale_state() {switch.opacity(0.4).inert()} else {switch});
         }
+    }
+    let section = col().key(format!("room-group-{prefix}")).w_full().gap(12.0).child(heading);
+    if s.home_layout == HomeLayout::Grid && width >= 148.0
+        && items.iter().all(|t| groups::dimmable(s, t))
+    {
+        return section.child(light_grid(s, k, prefix, items, width));
     }
     let mut card = col()
         .key(format!("room-card-{prefix}"))
@@ -492,12 +580,116 @@ fn room_section(
         }
     }
 
-    col()
-        .key(format!("room-group-{prefix}"))
-        .w_full()
-        .gap(8.0)
-        .child(heading)
-        .child(card)
+    section.child(card)
+}
+
+static BULB: Icon = Icon {
+    name: "light-bulb", view: 24.0,
+    body: r#"<path fill="currentColor" d="M12 1.8a7.1 7.1 0 0 0-5.4 11.8c1 1.2 1.7 2.2 1.9 3.5h7c.2-1.3.9-2.3 1.9-3.5A7.1 7.1 0 0 0 12 1.8Z"/><path d="M9 19.4h6M10.6 21.7h2.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>"#,
+};
+
+fn light_grid(s: &State, k: &Kit, prefix: &str, items: &[&ThingRecord], width: f32) -> El {
+    let gap = if k.narrow { 10.0 } else { 14.0 };
+    let min_width = if k.narrow { 148.0 } else { 216.0 };
+    let cap = (((width + gap) / (min_width + gap)) as usize).clamp(1, 5);
+    // Balance the rows so four lights stay together in a two-by-two arrangement.
+    let cols = items.len().div_ceil(items.len().div_ceil(cap).max(1)).max(1);
+    let tile_w = ((width + gap) / cols as f32 - gap - 1.0).min(365.0);
+    let mut grid = col().key(format!("room-card-{prefix}")).w_full().gap(gap);
+    for group in items.chunks(cols) {
+        let mut line = row().w_full().gap(gap);
+        for thing in group {
+            line = line.child(light_tile(s, k, thing, tile_w));
+        }
+        grid = grid.child(line);
+        for thing in group {
+            if s.devices.expanded.contains(&thing.primary_path) || s.devices.failures.contains_key(&thing.primary_path) {
+                let view = crate::devices::view_for(s, thing);
+                let strips = controls_devices::strips(s, k, k.dark, thing, &view, &s.distinct_device_name(&thing.primary_path));
+                let panel = col().w_full().py(6.0).fill(k.c.layer_01).radius(18.0).children(strips);
+                grid = grid.child(if s.showing_stale_state() { panel.inert() } else { panel });
+            }
+        }
+    }
+    grid
+}
+
+fn light_tile(s: &State, k: &Kit, thing: &ThingRecord, width: f32) -> El {
+    let path = &thing.primary_path;
+    let name = s.distinct_device_name(path);
+    let view = crate::devices::view_for(s, thing);
+    let on = s.latest_value(path, "switch@1").and_then(|v| v["on"].as_bool());
+    let lit = on == Some(true) && view.operable();
+    let level = if lit { dimmer_level(s, path) } else { 0.0 };
+    let ink = if lit { super::rgb(0x24201c) } else { k.c.text_base };
+    let muted = if lit { super::rgb(0x71685d) } else { k.c.text_muted };
+    let (color, subtitle) = match &view.detail {
+        crate::devices::model::Detail::Light(light) if lit => {
+            let (rgb, shade) = match light.color {
+                Some((hue, sat)) if sat >= 0.15 => {
+                    let name = crate::devices::model::color_name(hue, sat);
+                    let rgb = match name {
+                        "Red" => 0xed4842, "Pink" => 0xe14d98, "Purple" => 0xac62db,
+                        "Blue" => 0x598fe7, "Cyan" => 0x16aeaf, "Green" => 0x35ac5f,
+                        "Yellow" => 0xe9af09, _ => 0xff9607,
+                    };
+                    (rgb, format!("On, {}", name.to_lowercase()))
+                }
+                _ => (0xffa116, light.kelvin.map_or_else(|| "On".to_owned(), |v| format!("On, {v} K"))),
+            };
+            (super::rgb(rgb), shade)
+        }
+        _ => (k.c.icon_muted, view.subtitle.clone().unwrap_or_else(|| NO_DATA.to_owned())),
+    };
+    let pad = if k.narrow { 13.0 } else { 17.0 };
+    let open = s.devices.expanded.contains(path);
+    let toggle = path.clone();
+    let blocked = s.showing_stale_state() || !view.operable();
+    let controls = |el: El| if blocked { el.opacity(0.48).inert() } else { el };
+    let mut tile = col().key(format!("device-row-{path}")).w(width).min_w(0.0)
+        .padding(pad).gap(12.0).radius(22.0)
+        .fill(if lit { super::rgb(0xfffdf9) } else { k.c.layer_01.alpha(0.86) })
+        .border(1.0, if open { k.c.border_focus } else { Color::WHITE.alpha(0.10) })
+        .shadow(3.0, 12.0, Color::BLACK.alpha(if k.dark {0.12} else {0.055}));
+    let mut bulb = el().size(40.0,40.0).radius(20.0).center()
+        .fill(if lit {color.alpha(0.14)} else {k.c.layer_02})
+        .child(icon(&BULB, 25.0).color(color).a11y_hidden());
+    if let Some(value) = on {
+        let target = path.clone();
+        bulb = bulb.key(format!("bulb-{path}")).role("button").focusable(true)
+            .label(format!("Turn {name} {}", if value { "off" } else { "on" }))
+            .hover(color.alpha(0.19)).press(color.alpha(0.3))
+            .on_press_tx(move |s: &mut State, tx| {
+                dispatch(s, Msg::ToggleSwitch { path: target.clone(), on: !value }, tx);
+            });
+    }
+    let title = col().w_full().gap(3.0)
+        .child(row().w_full().center_y().gap(4.0)
+            .child(text(s.device_name(path)).font(TextStyle::new(16.0, 640.0).lh(21.0).tracking(-0.32))
+                .color(ink).grow(1.0).min_w(0.0).truncate())
+            .child(rune::icon(if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT }, 13.0).color(muted)))
+        .child(text(s.devices.pending_label(path).unwrap_or(subtitle))
+            .key(format!("device-subtitle-{path}")).font(k.ty.text_xsmall_medium).color(muted).truncate());
+    let details = title.key(format!("device-more-{path}")).role("button")
+        .label(format!("Colour and room for {name}")).checked(open).focusable(true)
+        .on_press_tx(move |s: &mut State, tx| {
+            dispatch(s, Msg::Device(crate::devices::ui::DeviceMsg::ToggleExpanded(toggle.clone())), tx);
+        });
+    let mut top = row().key(format!("device-row-main-{path}")).w_full().center_y().justify_between().child(controls(bulb));
+    if let Some(value) = on {
+        top = top.child(controls(power_switch(k, format!("switch-{path}"), name.clone(), vec![path.clone()], value)));
+    }
+    tile = tile.child(top).child(details);
+    let w = width - pad * 2.0 - 2.0;
+    let bottom = controls_devices::slot_control(s, k, k.dark, thing, &view, &name, w)
+        .unwrap_or_else(|| dimmer_pill(k, !lit && k.dark, DimmerTarget::Light(path), &name, level, w, Some(color)));
+    tile.child(controls(row().key(format!("device-slot-{path}")).w_full().min_h(34.0).center_y().child(bottom)))
+}
+
+fn dimmer_level(s: &State, path: &str) -> f32 {
+    s.effective_dimmer_level(path).unwrap_or_else(|| s.latest_value(path, "brightness@1")
+        .and_then(|v| v.get("level")).and_then(Value::as_f64)
+        .map(crate::state::normalize_brightness_unit).unwrap_or(0.0) as f32)
 }
 
 fn device_row(
@@ -938,27 +1130,13 @@ fn project_consumer_control(
             .and_then(|v| v.get("on"))
             .and_then(Value::as_bool)
             .unwrap_or(true);
-        let raw_level = s
-            .latest_value(path, "brightness@1")
-            .and_then(|v| v.get("level"))
-            .and_then(Value::as_f64)
-            .map(crate::state::normalize_brightness_unit)
-            .unwrap_or(0.0) as f32;
-        // An in-flight compare-and-set always wins, so the thumb never snaps back mid-drag or
-        // while the server is still settling a committed change. An off light still renders 0%:
-        // turning off leaves the last `brightness@1` hold in place, and that remembered level
-        // must not light the thumb back up.
-        let effective = if on {
-            s.effective_dimmer_level(path).unwrap_or(raw_level)
-        } else {
-            0.0
-        };
+        let effective = if on { dimmer_level(s, path) } else { 0.0 };
         if accepts_schema(thing, "switch") {
             return row().center_y().gap(8.0)
-                .child(dimmer_pill(k, dark, path, name, effective, slot_w - 56.0))
+                .child(dimmer_pill(k, dark, DimmerTarget::Light(path), name, effective, slot_w - 56.0, None))
                 .child(power_switch(k, format!("switch-{path}"), name.to_owned(), vec![path.clone()], on));
         }
-        return dimmer_pill(k, dark, path, name, effective, slot_w);
+        return dimmer_pill(k, dark, DimmerTarget::Light(path), name, effective, slot_w, None);
     }
 
     // 2. Non-dimmable switch, outlet, or fan: single crisp spring toggle.

@@ -1434,6 +1434,22 @@ impl SimulatedNode {
             }
             return ok;
         }
+        if cluster.get() == 0x31 && self.fail_safe_armed {
+            let Some(fields) = command.fields.as_ref() else { return bad };
+            if fields.context(0).and_then(TlvValue::as_bytes).is_none() {
+                return bad;
+            }
+            let response = match id.get() {
+                2 if fields.context(1).and_then(TlvValue::as_bytes).is_some() => 5,
+                6 => 7,
+                _ => return bad,
+            };
+            return InvokeResponseItem::Command(CommandData {
+                path: CommandPath { command: crate::im::CommandId::new(response), ..path },
+                fields: TlvStructure::new().with_context(0, TlvValue::UInt(0)).ok(),
+                command_ref: None,
+            });
+        }
         if cluster == general_commissioning::ID {
             return self.general_commissioning(session, command);
         }
@@ -1480,6 +1496,12 @@ impl SimulatedNode {
                     debug_text,
                 },
             );
+        }
+        if self.fail_safe_armed && general_commissioning::SetRegulatoryConfig::from_command_data(command).is_ok() {
+            return command_item(ROOT, &general_commissioning::SetRegulatoryConfigResponse {
+                error_code: CommissioningError::Ok,
+                debug_text: BoundedText::default(),
+            });
         }
         if CommissioningComplete::from_command_data(command).is_ok() {
             let over_case = matches!(

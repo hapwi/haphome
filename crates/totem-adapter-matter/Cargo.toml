@@ -33,6 +33,9 @@ url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+bluer = { version = "0.17.4", features = ["bluetoothd"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 totem-core = { path = "../totem-core" }

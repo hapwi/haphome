@@ -64,6 +64,15 @@ pub fn matter_commission_schema() -> Schema {
             "additionalProperties": false,
             "properties": {
                 "code": { "type": "string" },
+                "wifi": {
+                    "type": "object", "additionalProperties": false,
+                    "required": ["ssid", "password", "country"],
+                    "properties": {
+                        "ssid": { "type": "string", "minLength": 1, "maxLength": 32 },
+                        "password": { "type": "string", "minLength": 8, "maxLength": 63 },
+                        "country": { "type": "string", "minLength": 2, "maxLength": 2 }
+                    }
+                },
                 "host": { "type": "string" },
                 "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
                 "name": { "type": "string", "minLength": 1, "maxLength": 128 }
@@ -73,7 +82,7 @@ pub fn matter_commission_schema() -> Schema {
     .with_retained(false)
     .with_ephemeral(true)
     .with_safety(SafetyClass::Standard)
-    .with_description("Owner-only request to commission a Matter device at a local IP address")
+    .with_description("Owner-only request to commission a Matter device over local IP or Bluetooth")
 }
 
 /// Schema descriptor for `matter.nodes@1`.
@@ -161,12 +170,27 @@ pub fn ensure_owner_request(req: &RequestContext) -> SdkResult<()> {
     Ok(())
 }
 
+/// Wi-Fi settings supplied once through the owner-only ephemeral request.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WifiSetup {
+    /// Wi-Fi network name.
+    pub ssid: String,
+    /// Personal Wi-Fi passphrase.
+    pub password: String,
+    /// Two-letter country code.
+    pub country: String,
+}
+
 /// Request payload for `matter.commission@1`.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MatterCommissionRequest {
     /// `MT:` QR payload or 11/21-digit manual pairing code.
     pub code: String,
+    /// Present only for initial Bluetooth commissioning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wifi: Option<WifiSetup>,
     /// Local IP literal, optionally scoped. Omit to discover on the hub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
@@ -205,6 +229,9 @@ impl ParsedCommissionRequest {
     pub fn parse(req: &MatterCommissionRequest) -> SdkResult<Self> {
         let payload = OnboardingPayload::parse(&req.code)
             .map_err(|err| SdkError::handler("invalid_code", format!("invalid Matter pairing code: {err}")))?;
+        if req.wifi.is_some() && (req.port.is_some() || req.host.is_some()) {
+            return Err(SdkError::handler("invalid_address", "Bluetooth setup cannot include an IP address or port."));
+        }
         let port = req.port.unwrap_or(DEFAULT_MATTER_UDP_PORT);
         if port == 0 {
             return Err(SdkError::handler("invalid_port", "Matter port must be nonzero"));
@@ -492,6 +519,7 @@ mod tests {
 
         for host in ["8.8.8.8", "169.254.169.254", "fd00:ec2::254", "example.com"] {
             let req = MatterCommissionRequest {
+            wifi: None,
                 code: valid_code.clone(),
                 host: Some(host.to_string()),
                 port: Some(5540),
@@ -501,6 +529,7 @@ mod tests {
         }
 
         let bad_code = MatterCommissionRequest {
+            wifi: None,
             code: "11111111111".to_string(),
             host: Some("127.0.0.1".to_string()),
             port: Some(5540),
@@ -509,6 +538,7 @@ mod tests {
         assert!(ParsedCommissionRequest::parse(&bad_code).is_err());
 
         let ok = MatterCommissionRequest {
+            wifi: None,
             code: valid_code,
             host: Some("[::1]".to_string()),
             port: None,

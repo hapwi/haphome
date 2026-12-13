@@ -21,7 +21,7 @@ mod timeline;
 
 use rune::{Color, ColorScheme, Cx, El, Icon, ScrollSpec, TextStyle, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, TextInput,
+    Button, ButtonVariant, ControlSize, Dialog, TextInput,
 };
 use rune_theme_opencode::icons;
 
@@ -29,7 +29,7 @@ use crate::state::{ConnectionStatus, Msg, Section, State, dispatch};
 use crate::view::controls::pill_action_button_compact;
 
 pub(super) const RAIL_WIDTH: f32 = 224.0;
-pub(super) const HEADER_HEIGHT: f32 = 52.0;
+pub(super) const HEADER_HEIGHT: f32 = 64.0;
 pub(super) const INSPECTOR_WIDTH: f32 = 388.0;
 pub(super) const GUTTER: f32 = 28.0;
 /// The side margin of a narrow window, its header's and its pages' alike.
@@ -68,11 +68,49 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     screen(s, cx).dir(rune::Direction::Ltr)
 }
 
+static HOME_ICON: Icon = Icon {
+    name: "home-outline", view: 24.0,
+    body: r#"<path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-8H9v8H5a2 2 0 0 1-2-2Z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>"#,
+};
+
+fn rgb(hex: u32) -> Color {
+    let [_, r, g, b] = hex.to_be_bytes();
+    let linear = |v: u8| rune::color::srgb_decode(f32::from(v) / 255.0);
+    Color { r: linear(r), g: linear(g), b: linear(b), a: 1.0 }
+}
+
+fn home_theme(dark: bool) -> rune_kit::Kit {
+    let mut theme = rune_theme_opencode::kit(dark).clone();
+    let c = &mut theme.c;
+    let tone = |night, day| rgb(if dark { night } else { day });
+    c.bg_base = tone(0x201e1e, 0xf4f1ed);
+    c.page = c.bg_base;
+    c.bg_deep = tone(0x191818, 0xece9e4);
+    c.layer_01 = tone(0x302e2d, 0xffffff);
+    c.layer_02 = tone(0x423f3d, 0xeae7e2);
+    c.layer_03 = tone(0x514d49, 0xdedbd6);
+    c.text_base = tone(0xfffcf8, 0x231f1c);
+    c.text_muted = tone(0xc9c4be, 0x655e57);
+    c.text_faint = tone(0xb1aaa3, 0x746b62);
+    c.icon_base = c.text_base;
+    c.icon_muted = c.text_muted;
+    c.bg_accent = tone(0x31ad61, 0x219952);
+    c.knob_on = Color::WHITE;
+    c.text_accent = tone(0xffb554, 0xa45100);
+    c.icon_accent = c.text_accent;
+    c.border_focus = c.text_accent;
+    c.border_muted = tone(0xffffff, 0x452b14).alpha(0.10);
+    c.border_base = tone(0xffffff, 0x452b14).alpha(0.18);
+    c.hover = tone(0xffffff, 0x452b14).alpha(0.07);
+    c.pressed = tone(0xffffff, 0x452b14).alpha(0.13);
+    theme
+}
+
 fn screen(s: &State, cx: &mut Cx<State>) -> El {
     let dark = is_dark(s, cx);
     let window_w = cx.window_size().0;
     let k = &Kit {
-        theme: rune_theme_opencode::kit(dark),
+        theme: home_theme(dark),
         narrow: window_w < home::NARROW_WIDTH,
         dark,
         demo: s.preview_mode,
@@ -96,7 +134,7 @@ fn screen(s: &State, cx: &mut Cx<State>) -> El {
 
     let mut overlays = Vec::new();
     let main_pane = match s.section {
-        Section::Home => home::view(s, k, dark, window_w),
+        Section::Home => home::view(s, k, dark, window_w, &mut overlays),
         Section::Requests => requests::view(s, k, dark),
         Section::Timeline => timeline::view(s, k, dark),
         Section::Routines => routines::view(s, k, dark),
@@ -177,23 +215,10 @@ fn left_rail(s: &State, k: &Kit, dark: bool) -> El {
                 .child(
                     text("HapHome")
                         .key("brand-name")
-                        .font(ty_page_title())
+                        .font(TextStyle::new(17.0, 650.0).lh(22.0).tracking(-0.4))
                         .color(k.c.text_base),
                 )
                 .children(s.preview_mode.then(|| demo_tag(k))),
-        )
-        .child(
-            IconButton::new(&icons::APPEARANCE)
-                .label(if dark {
-                    "Switch to light theme"
-                } else {
-                    "Switch to dark theme"
-                })
-                .variant(IconButtonVariant::Ghost)
-                .control_size(ControlSize::Regular)
-                .on_press_tx(|s: &mut State, tx| dispatch(s, Msg::ToggleColorScheme, tx))
-                .build(k)
-                .key("theme-toggle"),
         );
 
     let mut nav = col().key("rail-nav").w_full().px(10.0).pt(12.0).pb(12.0).gap(3.0);
@@ -202,7 +227,7 @@ fn left_rail(s: &State, k: &Kit, dark: bool) -> El {
             || (section == Section::Home && s.section == Section::Requests);
         let (glyph, trailing_count, attention) = match section {
             Section::Home => (
-                &icons::CUBE,
+                &HOME_ICON,
                 if s.approvals.is_empty() {
                     None
                 } else {
@@ -237,7 +262,7 @@ fn left_rail(s: &State, k: &Kit, dark: bool) -> El {
             .px(10.0)
             .center_y()
             .child(
-                text("ROOMS")
+                text("Rooms")
                     .font(ty_overline())
                     .color(k.c.text_muted),
             ),
@@ -351,7 +376,7 @@ fn room_filter_applies(section: Section) -> bool {
 
 /// The Rune theme and the chrome for this frame, shared by the pages and their headers.
 pub(super) struct Kit {
-    theme: &'static rune_kit::Kit,
+    theme: rune_kit::Kit,
     narrow: bool,
     dark: bool,
     demo: bool,
@@ -363,7 +388,7 @@ impl std::ops::Deref for Kit {
     type Target = rune_kit::Kit;
 
     fn deref(&self) -> &Self::Target {
-        self.theme
+        &self.theme
     }
 }
 
@@ -389,14 +414,14 @@ fn bottom_nav(s: &State, k: &Kit, dark: bool, safe_bottom: f32) -> El {
         let selected = s.section == section
             || (section == Section::Home && s.section == Section::Requests);
         let glyph = match section {
-            Section::Home => &icons::CUBE,
+            Section::Home => &HOME_ICON,
             Section::Timeline => &icons::WAVEFORM,
             Section::Routines => &icons::BRANCH,
             Section::System | Section::Requests => &icons::SETTINGS_GEAR,
         };
         let waiting = (section == Section::Home && !s.approvals.is_empty())
             .then_some(s.approvals.len());
-        let tint = if selected { k.c.text_base } else { k.c.text_muted };
+        let tint = if selected { k.c.text_accent } else { k.c.text_muted };
         let label = match waiting {
             Some(n) => format!("{}, {n} waiting for approval", section.title()),
             None => section.title().to_owned(),
@@ -414,7 +439,7 @@ fn bottom_nav(s: &State, k: &Kit, dark: bool, safe_bottom: f32) -> El {
                 .center()
                 .gap(3.0)
                 .radius(k.radius.lg)
-                .fill(if selected { k.c.layer_02 } else { Color::TRANSPARENT })
+                .fill(if selected { k.c.icon_accent.alpha(0.10) } else { Color::TRANSPARENT })
                 .hover(k.c.hover)
                 .press(k.c.pressed)
                 .on_press_tx(move |s: &mut State, tx| dispatch(s, Msg::SelectSection(section), tx))
@@ -751,10 +776,10 @@ fn totem_mark(k: &Kit) -> El {
         p
     });
     el().key("totem-mark")
-        .size(24.0, 24.0)
-        .radius(6.0)
+        .size(30.0, 30.0)
+        .radius(8.0)
         .border(1.0, k.c.border_muted)
-        .clip_rounded(6.0)
+        .clip_rounded(8.0)
         .pixels(pixels)
         .a11y_hidden()
 }
@@ -769,12 +794,12 @@ fn nav_row(
     attention: bool,
 ) -> El {
     let icon_color = if selected {
-        k.c.icon_base
+        k.c.icon_accent
     } else {
         k.c.icon_muted
     };
     let text_color = if selected {
-        k.c.text_base
+        k.c.text_accent
     } else {
         k.c.text_muted
     };
@@ -796,23 +821,23 @@ fn nav_row(
         .checked(selected)
         .focusable(true)
         .w_full()
-        .h(32.0)
+        .h(39.0)
         .px(10.0)
         .center_y()
-        .gap(9.0)
-        .radius(k.radius.lg)
+        .gap(11.0)
+        .radius(12.0)
         .fill(if selected {
-            k.c.layer_02
+            k.c.icon_accent.alpha(0.15)
         } else {
             Color::TRANSPARENT
         })
         .hover(k.c.hover)
         .press(k.c.pressed)
         .on_press_tx(move |s: &mut State, tx| dispatch(s, Msg::SelectSection(section), tx))
-        .child(icon(glyph, 15.0).color(icon_color).a11y_hidden())
+        .child(icon(glyph, 18.0).color(icon_color).a11y_hidden())
         .child(
             text(section.title())
-                .font(k.ty.ui)
+                .font(k.ty.ui_medium)
                 .color(text_color)
                 .grow(1.0)
                 .truncate()
@@ -843,14 +868,14 @@ fn room_row(
         .checked(selected)
         .focusable(true)
         .w_full()
-        .h(30.0)
+        .h(35.0)
         .px(10.0)
         .center_y()
         .justify_between()
         .gap(8.0)
-        .radius(k.radius.lg)
+        .radius(11.0)
         .fill(if selected {
-            k.c.layer_02
+            k.c.hover
         } else {
             Color::TRANSPARENT
         })
@@ -860,7 +885,7 @@ fn room_row(
             dispatch(s, Msg::SelectRoom(prefix.clone()), tx);
         })
         .child(
-            text(label)
+            text(crate::protocol::title_case_word(label))
                 .font(k.ty.ui)
                 .color(label_color)
                 .grow(1.0)
@@ -880,7 +905,7 @@ fn room_row(
 /// meet on one continuous line.
 fn workspace_header(k: &Kit, title: &str, trailing: El) -> El {
     if k.narrow {
-        return compact_header(k, title, trailing);
+        return compact_header(k, title, trailing, false);
     }
     let left = row()
         .key("hdr-left")
@@ -913,46 +938,9 @@ fn workspace_header(k: &Kit, title: &str, trailing: El) -> El {
         .child(el().w_full().h(1.0).fill(k.c.border_muted).a11y_hidden())
 }
 
-/// The header of a narrow window: the app bar (brand, Demo tag, theme), then the page title,
-/// which opens the room list wherever lists follow the selected room.
-fn compact_header(k: &Kit, title: &str, trailing: El) -> El {
-    let app_bar = row()
-        .key("compact-app-bar")
-        .w_full()
-        .h(44.0 + TITLEBAR_INSET)
-        .pt(TITLEBAR_INSET)
-        .px(NARROW_GUTTER)
-        .center_y()
-        .justify_between()
-        .window_drag()
-        .child(
-            row()
-                .key("brand")
-                .center_y()
-                .gap(9.0)
-                .child(totem_mark(k))
-                .child(
-                    text("HapHome")
-                        .key("brand-name")
-                        .font(ty_page_title())
-                        .color(k.c.text_base),
-                )
-                .children(k.demo.then(|| demo_tag(k))),
-        )
-        .child(
-            IconButton::new(&icons::APPEARANCE)
-                .label(if k.dark {
-                    "Switch to light theme"
-                } else {
-                    "Switch to dark theme"
-                })
-                .variant(IconButtonVariant::Ghost)
-                .control_size(ControlSize::Regular)
-                .on_press_tx(|s: &mut State, tx| dispatch(s, Msg::ToggleColorScheme, tx))
-                .build(k)
-                .key("theme-toggle"),
-        );
-
+/// Keep the Home actions beside the title. Other pages have full-width tab bars.
+fn compact_header(k: &Kit, title: &str, trailing: El, home: bool) -> El {
+    let font = TextStyle::new(29.0, 700.0).lh(36.0).tracking(-0.8);
     let title_el = if k.room_picker {
         row()
             .key("room-picker-btn")
@@ -960,7 +948,7 @@ fn compact_header(k: &Kit, title: &str, trailing: El) -> El {
             .label(format!("{title}. Choose a room"))
             .expanded(k.room_picker_open)
             .focusable(true)
-            .h(30.0)
+            .h(44.0)
             .px(8.0)
             .ml(-8.0)
             .min_w(0.0)
@@ -974,48 +962,41 @@ fn compact_header(k: &Kit, title: &str, trailing: El) -> El {
             .child(
                 text(title)
                     .key("hdr-title")
-                    .font(ty_page_title())
+                    .font(font)
                     .color(k.c.text_base)
                     .truncate()
                     .shrink()
                     .a11y_hidden(),
             )
-            .child(icon(&icons::CHEVRON_DOWN, 12.0).color(k.c.icon_muted).a11y_hidden())
+            .child(icon(&icons::CHEVRON_DOWN, 15.0).color(k.c.icon_muted).a11y_hidden())
     } else {
         text(title)
             .key("hdr-title")
-            .font(ty_page_title())
+            .font(font)
             .color(k.c.text_base)
             .truncate()
             .shrink()
     };
 
-    col()
-        .key("workspace-header")
+    let heading = row()
+        .key("compact-title-row")
         .w_full()
-        .child(app_bar)
-        .child(
-            row()
-                .key("compact-title-row")
-                .w_full()
-                .h(40.0)
-                .px(NARROW_GUTTER)
-                .center_y()
-                .child(title_el),
-        )
-        // The page's own controls get a full row: beside the title they would squeeze it away.
-        .child(
-            row()
-                .key("compact-controls-row")
-                .w_full()
-                .px(NARROW_GUTTER)
-                .pb(10.0)
-                .center_y()
-                .flex_wrap()
-                .gap(8.0)
-                .child(trailing),
-        )
-        .child(el().w_full().h(1.0).fill(k.c.border_muted).a11y_hidden())
+        .h(68.0 + TITLEBAR_INSET)
+        .pt(TITLEBAR_INSET)
+        .px(NARROW_GUTTER)
+        .center_y()
+        .gap(8.0)
+        .window_drag()
+        .child(title_el)
+        .children(k.demo.then(|| demo_tag(k)));
+    let header = col().key("workspace-header").w_full();
+    if home {
+        return header.child(heading.child(el().grow(1.0)).child(trailing));
+    }
+    header.child(heading).child(
+        row().key("compact-controls-row").w_full().px(NARROW_GUTTER)
+            .pb(10.0).center_y().flex_wrap().gap(8.0).child(trailing),
+    )
 }
 
 /// Banners under the header: the hub connection when it is down, then the last error.
@@ -1151,19 +1132,19 @@ pub(super) fn signal_danger(k: &Kit) -> Color {
 }
 
 pub(super) const fn ty_page_title() -> TextStyle {
-    TextStyle::new(15.0, 580.0).lh(20.0).tracking(-0.15)
+    TextStyle::new(23.0, 670.0).lh(29.0).tracking(-0.65)
 }
 
 pub(super) const fn ty_section_title() -> TextStyle {
-    TextStyle::new(13.5, 560.0).lh(18.0).tracking(-0.08)
+    TextStyle::new(16.0, 620.0).lh(21.0).tracking(-0.28)
 }
 
 pub(super) const fn ty_device_title() -> TextStyle {
-    TextStyle::new(14.0, 520.0).lh(19.0).tracking(-0.05)
+    TextStyle::new(15.0, 590.0).lh(20.0).tracking(-0.2)
 }
 
 pub(super) const fn ty_overline() -> TextStyle {
-    TextStyle::new(10.5, 550.0).lh(14.0).tracking(0.6)
+    TextStyle::new(12.0, 600.0).lh(16.0).tracking(-0.1)
 }
 
 pub(super) const fn ty_mono() -> TextStyle {

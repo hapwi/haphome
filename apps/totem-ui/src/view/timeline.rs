@@ -41,7 +41,7 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool) -> El {
             .center_y()
             .gap(2.0)
             .padding(2.0)
-            .radius(14.0)
+            .radius(17.0)
             .fill(k.c.layer_01)
             .border(1.0, k.c.border_muted),
         |r, f| {
@@ -58,12 +58,12 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool) -> El {
                     .label(f.label())
                     .checked(active)
                     .focusable(true)
-                    .h(24.0)
+                    .h(28.0)
                     .px(11.0)
                     .center()
-                    .radius(12.0)
+                    .radius(14.0)
                     .fill(if active {
-                        k.c.layer_03
+                        k.c.icon_accent.alpha(0.16)
                     } else {
                         Color::TRANSPARENT
                     })
@@ -75,8 +75,8 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool) -> El {
                     .on_press_tx(move |s: &mut State, tx| dispatch(s, Msg::SetEventFilter(f), tx))
                     .child(
                         text(label)
-                            .font(k.ty.text_xsmall)
-                            .color(if active { k.c.text_base } else { k.c.text_muted })
+                            .font(k.ty.text_xsmall_medium)
+                            .color(if active { k.c.text_accent } else { k.c.text_muted })
                             .a11y_hidden(),
                     ),
             )

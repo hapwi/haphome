@@ -122,15 +122,24 @@ pub fn channel_of(path: &str) -> Option<(&str, &str, u32)> {
 }
 
 /// Which paths participate in naming on the hub and in the app, including folded sensors.
-pub fn listed_device<'a>(path: &str, schemas: impl Iterator<Item = &'a str>) -> bool {
+pub fn listed_device<'a>(path: &str, mut schemas: impl Iterator<Item = &'a str>) -> bool {
     let path = path.to_ascii_lowercase();
     !matches!(path.split('/').nth(1), Some("adapters" | "clock" | "system" | "principals" | "net"
         | "vault" | "recorder" | "flow" | "flows"))
         && !matches!(path.rsplit('/').nth(1), Some("adapters" | "adapter" | "clock" | "system"
             | "vault" | "recorder" | "flow" | "flows" | "principals" | "net" | "internal"
             | "diagnostics" | "backup" | "update" | "updates" | "automation" | "automations"))
-        && schemas.map(device_family).any(|s| !matches!(s,
-            "adapter.health" | "adapter.error" | "clock.tick" | "state" | "command"))
+        && {
+            let mut device = false;
+            for schema in &mut schemas {
+                if schema == "matter.commission@1" {
+                    return false;
+                }
+                device |= !matches!(device_family(schema),
+                    "adapter.health" | "adapter.error" | "clock.tick" | "state" | "command");
+            }
+            device
+        }
 }
 
 /// Display labels in listing order. Channel numbers, inherited parent labels and
@@ -201,6 +210,9 @@ pub fn normalize_brightness_unit(raw: f64) -> f64 {
 }
 
 pub fn is_home_thing(thing: &ThingRecord) -> bool {
+    if thing.schemas_accepted.iter().any(|s| s == "matter.commission@1") {
+        return false;
+    }
     if !thing.schemas_emitted.is_empty()
         && thing
             .schemas_emitted
