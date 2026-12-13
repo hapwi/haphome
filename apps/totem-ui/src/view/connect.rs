@@ -53,7 +53,7 @@ pub(super) fn view(s: &State, k: &Kit, dark: bool) -> El {
                 .center_y()
                 .gap(10.0)
                 .child(totem_mark(k))
-                .child(text("Totem").font(ty_page_title()).color(k.c.text_base)),
+                .child(text("HapHome").font(ty_page_title()).color(k.c.text_base)),
         )
         .child(
             col()

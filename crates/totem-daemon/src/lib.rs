@@ -31,6 +31,7 @@ pub mod homekit_setup;
 pub mod integrations;
 pub mod locate;
 pub mod logging;
+pub mod nanoleaf;
 pub mod managed;
 pub mod plugins;
 pub(crate) mod rooms;

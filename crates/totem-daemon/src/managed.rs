@@ -119,6 +119,7 @@ single_sections! {
     "tplink" => tplink,
     "wled" => wled,
     "sonos" => sonos,
+    "nanoleaf" => nanoleaf,
     "meross" => meross,
     "sonoff" => sonoff,
     "tuya" => tuya,

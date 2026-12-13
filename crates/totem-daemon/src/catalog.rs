@@ -608,6 +608,17 @@ const SONOS_ITEMS: &[FieldSpec] = &[
     .required(),
 ];
 
+const NANOLEAF_ITEMS: &[FieldSpec] = &[
+    DEVICE_NAME,
+    host("Bulb IP address", "Use the Thread IPv6 or Wi-Fi IPv4 address shown in Found on your network.").ip_only(),
+    select("model", "Model", "Choose the model advertised by this bulb.", &[
+        ("NL45", "NL45 · Thread"),
+        ("NL75K1", "NL75K1 · Wi-Fi"),
+    ]),
+    secret("credential", "Pairing code or API token",
+        "Thread: enter the eight digits on the bulb. Wi-Fi: enable Connect to API in the Nanoleaf app and enter pair, or enter an existing API token. Leave Apple Home paired.").required(),
+];
+
 const MEROSS_ITEMS: &[FieldSpec] = &[
     DEVICE_NAME,
     host("Address", "The device's address, for example 192.168.1.102."),
@@ -874,6 +885,7 @@ const HELPERS_FIELDS: &[FieldSpec] = &[group(
 const TPLINK_FIELDS: &[FieldSpec] = device_group!(TPLINK_ITEMS, "One entry per plug, switch or bulb.");
 const WLED_FIELDS: &[FieldSpec] = device_group!(WLED_ITEMS, "One entry per WLED controller.");
 const SONOS_FIELDS: &[FieldSpec] = device_group!(SONOS_ITEMS, "One entry per speaker.");
+const NANOLEAF_FIELDS: &[FieldSpec] = device_group!(NANOLEAF_ITEMS, "Add each light separately. Pair one at a time on your trusted home network.");
 const MEROSS_FIELDS: &[FieldSpec] = device_group!(MEROSS_ITEMS, "One entry per Meross device.");
 const SONOFF_FIELDS: &[FieldSpec] = device_group!(SONOFF_ITEMS, "One entry per Sonoff device in DIY mode.");
 const TUYA_FIELDS: &[FieldSpec] = device_group!(TUYA_ITEMS, "One entry per plug or switch.");
@@ -1088,6 +1100,7 @@ pub fn spec(id: &str) -> Option<Spec> {
         "tplink" => (Engine::Generic, TPLINK_FIELDS, &[]),
         "wled" => (Engine::Generic, WLED_FIELDS, &[]),
         "sonos" => (Engine::Generic, SONOS_FIELDS, &[]),
+        "nanoleaf" => (Engine::Generic, NANOLEAF_FIELDS, &[]),
         "meross" => (Engine::Generic, MEROSS_FIELDS, &[]),
         "sonoff" => (Engine::Generic, SONOFF_FIELDS, &[]),
         "tuya" => (Engine::Generic, TUYA_FIELDS, &[]),
@@ -1196,6 +1209,7 @@ fn describe(id: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "room_presence" => ("room_presence", "sensors", "Which room people are in, from Bluetooth."),
         "nest" => ("nest", "climate", "Google Nest thermostats and cameras."),
         "sonoff" => ("sonoff", "lights", "Sonoff switches and plugs on your network."),
+        "nanoleaf" => ("nanoleaf", "lights", "Local Nanoleaf Essentials bulbs over Thread or Wi-Fi."),
         "meross" => ("meross", "lights", "Meross plugs and switches on your network."),
         "govee" => ("govee", "lights", "Govee lights on your network. They are found on their own."),
         "wiz" => ("wiz", "lights", "WiZ lights on your network. They are found on their own."),
@@ -2053,7 +2067,7 @@ pub fn runs_one_adapter_per_device(id: &str) -> bool {
 fn per_device(id: &str) -> bool {
     matches!(
         id,
-        "shelly" | "tplink" | "wled" | "meross" | "sonoff" | "tuya" | "bambu" | "frigate" | "solar"
+        "shelly" | "tplink" | "wled" | "nanoleaf" | "meross" | "sonoff" | "tuya" | "bambu" | "frigate" | "solar"
             | "ev" | "irrigation" | "vacuum" | "hvac"
     )
 }
@@ -2576,6 +2590,11 @@ fn device_entry(
         }
         "wled" => put("device_base_url", text(base("http"))),
         "vacuum" => put("device_base_url", text(base("http"))),
+        "nanoleaf" => {
+            put("model", text(get("model")?));
+            put("host", text(host.into()));
+            put("secret_handle", text(secret("credential")?));
+        }
         "meross" => {
             put("host", text(host.to_string()));
             put("family", text(get("family")?));
@@ -3125,6 +3144,16 @@ pub fn values_from_config(id: &str, config: &DaemonConfig) -> Option<SavedValues
             put(values, "devices", Value::Array(std::mem::take(&mut items)));
             section.enabled
         }
+        "nanoleaf" => {
+            let section = config.nanoleaf.as_ref()?;
+            for device in &section.devices {
+                let name = device_slug(id, &device.name).to_string();
+                items.push(serde_json::json!({"name": name, "host": device.host, "model": device.model}));
+                secrets.push((format!("devices.{name}.credential"), device.secret_handle.clone()));
+            }
+            put(values, "devices", Value::Array(std::mem::take(&mut items)));
+            section.enabled
+        }
         "meross" => {
             let section = config.meross.as_ref()?;
             for device in &section.devices {
@@ -3331,6 +3360,7 @@ mod tests {
                 {"name": "Lamp", "host": "192.168.1.24", "kind": "bulb", "transport": "klap", "email": "a@example.com", "password": "pw"}]}),
             "wled" => json!({"devices": [{"name": "Shelf", "host": "192.168.1.91"}, {"name": "Desk", "host": "192.168.1.92"}]}),
             "sonos" => json!({"devices": [{"host": "192.168.1.90", "speaker_id": "RINCON_000E58000001"}]}),
+            "nanoleaf" => json!({"devices": [{"name":"Sample","host":"fd00::123","model":"NL45","credential":"12345678"}]}),
             "meross" => json!({"devices": [{"name": "Garage", "host": "192.168.1.102", "family": "garage", "key": "k"}]}),
             "sonoff" => json!({"devices": [{"name": "Basement", "host": "192.168.1.101", "device_id": "1000abcdef", "key": "k"}]}),
             "tuya" => json!({"devices": [{"name": "Fan", "host": "192.168.1.95", "device_id": "bf0123456789abcdef", "local_key": "0123456789abcdef", "version": "3.3"}]}),

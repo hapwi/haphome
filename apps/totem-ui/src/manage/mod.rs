@@ -201,6 +201,7 @@ pub struct Adding {
 pub struct Details {
     pub id: String,
     pub settings: Load<IntegrationSettings>,
+    pending_light: Option<Value>,
     /// Change settings, while open.
     pub change: Option<Form>,
     /// A change, turn off or remove is on its way.
@@ -255,7 +256,7 @@ impl ManageUi {
             .iter()
             .filter(|f| !f.already_added)
             .filter(|f| match self.entry(&f.integration) {
-                Some(entry) => !entry.is_added(),
+                Some(entry) => !entry.is_added() || (entry.id == "nanoleaf" && entry.state == wire::EntryState::Added),
                 None => self.catalog.ready().is_none(),
             })
         {
@@ -483,6 +484,13 @@ pub fn update(state: &mut State, msg: ManageMsg) -> Vec<Effect> {
                 return Vec::new();
             };
             match state.manage.entry(&found.integration).cloned() {
+                Some(entry) if entry.id == "nanoleaf" && entry.state == wire::EntryState::Added => {
+                    let effects = open_details(state, entry.id);
+                    if let Some(details) = state.manage.details.as_mut() {
+                        details.pending_light = found.values.get("devices").and_then(|list| list.get(0)).cloned();
+                    }
+                    effects
+                }
                 Some(entry) => begin_add(state, entry, &found.values, Some(found.found_id)),
                 None => Vec::new(),
             }
@@ -805,6 +813,7 @@ fn open_details(state: &mut State, id: String) -> Vec<Effect> {
     let mut details = Details {
         id: id.clone(),
         settings: Load::Loading,
+        pending_light: None,
         change: None,
         busy: false,
         confirm_remove: false,
@@ -994,6 +1003,7 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
             Vec::new()
         }
         AdminOp::Settings(id) => {
+            let entry = state.manage.entry(&id).cloned();
             if let Some(details) = state.manage.details.as_mut().filter(|d| d.id == id) {
                 details.settings = match result {
                     Ok(body) => wire::settings_from(&body).map_or_else(
@@ -1006,6 +1016,15 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
                     Err(f) if f.code == "unknown_integration" => Load::Failed(HUB_PART.to_owned()),
                     Err(f) => Load::Failed(f.message),
                 };
+                if let (Some(item), Some(entry), Some(mut saved)) =
+                    (details.pending_light.take(), entry, details.settings.ready().cloned())
+                    && !saved.read_only()
+                    && let Some(devices) = saved.values.get_mut("devices").and_then(Value::as_array_mut)
+                    && !devices.iter().any(|device| device["host"] == item["host"])
+                {
+                    devices.push(item);
+                    details.change = Some(Form::for_change(&entry, &saved));
+                }
             }
             Vec::new()
         }

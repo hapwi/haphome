@@ -85,7 +85,7 @@ fn live_scene(s: &mut State, scheme: ColorScheme) {
     let _ = update(
         s,
         Msg::HubInfoLoaded(crate::integrations::HubInfo {
-            name: Some("Totem".to_owned()),
+            name: Some("HapHome".to_owned()),
             version: Some("0.1.0".to_owned()),
             hub_id: Some("home".to_owned()),
         }),
@@ -520,7 +520,7 @@ pub fn all_scenes() -> &'static [SceneEntry] {
 
 /// Builds the configured Rune `App<State>` shared across native, web, and headless runners.
 pub fn build_app() -> App<State> {
-    let mut spec = AppSpec::new("Totem", (1280.0, 800.0), State::default, view::view);
+    let mut spec = AppSpec::new("HapHome", (1280.0, 800.0), State::default, view::view);
     // Narrow windows get the compact layout (bottom section bar, room sheet), so the window
     // may shrink to phone width.
     spec.min_size = Some((360.0, 560.0));
@@ -596,9 +596,9 @@ pub fn start() {
         rune::set_app_id("dev.totem.ui");
         // macOS shows app icons as an inset rounded square; the square art is for elsewhere.
         #[cfg(target_os = "macos")]
-        let icon = include_bytes!("../assets/totem-icon-macos-512.png").as_slice();
+        let icon = include_bytes!("../assets/haphome-512.png").as_slice();
         #[cfg(not(target_os = "macos"))]
-        let icon = include_bytes!("../assets/totem-icon-512.png").as_slice();
+        let icon = include_bytes!("../assets/haphome-512.png").as_slice();
         let _ = rune::set_app_icon(icon);
     }
     build_app().run();

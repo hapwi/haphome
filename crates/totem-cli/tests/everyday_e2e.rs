@@ -445,7 +445,7 @@ async fn zero_flags_find_the_hubs_address_and_token_like_totemd_does() {
     let status = run(home.bare(), &["--json", "status"]).await;
     assert!(status.status.success(), "{}{}", text(&status.stdout), text(&status.stderr));
     let status = json_of(&status);
-    assert_eq!(status["hub"]["name"], json!("Totem"));
+    assert_eq!(status["hub"]["name"], json!("HapHome"));
     assert_eq!(status["hub"]["address"], json!(home.url));
     assert_eq!(status["devices"], json!(5));
     assert_eq!(status["approvals"], json!(0));

@@ -35,7 +35,7 @@ pub use totem_core::{
 pub const API_VERSION: &str = "v1";
 
 /// Product name reported by `GET /v1/hub`.
-pub const HUB_PRODUCT_NAME: &str = "Totem";
+pub const HUB_PRODUCT_NAME: &str = "HapHome";
 
 /// Response returned by `GET /v1/hub` (no authentication).
 ///

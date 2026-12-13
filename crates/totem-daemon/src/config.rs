@@ -891,6 +891,8 @@ pub struct DaemonConfig {
     pub nest: Option<NestSection>,
     /// Optional Sonoff LAN / eWeLink DIY Adapter section.
     pub sonoff: Option<SonoffSection>,
+    /// Local Nanoleaf Essentials lights.
+    pub nanoleaf: Option<crate::nanoleaf::Section>,
     /// Optional Meross LAN Adapter section.
     pub meross: Option<MerossSection>,
     /// Optional Govee LAN light Adapter section.
@@ -1993,6 +1995,18 @@ max_active_candidates = 128
             validate_sonoff_section(section, &mut adapter_names)?;
         }
 
+        if let Some(section) = self.nanoleaf.as_ref().filter(|s| s.enabled) {
+            if section.devices.is_empty() || section.devices.len() > MAX_DECLARED_DEVICES {
+                return Err(ConfigError::Validation("Invalid Nanoleaf device count".into()));
+            }
+            for device in &section.devices {
+                require_adapter_name(&device.name, "nanoleaf.name", &mut adapter_names)?;
+                require_owned_prefix_outside_reserved(&device.owned_prefix, "nanoleaf.owned_prefix")?;
+                require_totem_path(&device.owned_prefix, "nanoleaf.owned_prefix")?;
+                require_flat_secret_handle(device.secret_handle.as_deref(), "nanoleaf.secret_handle")?;
+                device.validate().map_err(ConfigError::Validation)?;
+            }
+        }
         if let Some(section) = &self.meross {
             validate_meross_section(section, &mut adapter_names)?;
         }
@@ -2171,6 +2185,9 @@ fn require_vault_for_secret_handles(config: &DaemonConfig) -> Result<(), ConfigE
         {
             declared.push("sonoff.devices[].secret_handle");
         }
+    }
+    if config.nanoleaf.as_ref().is_some_and(|s| s.enabled) {
+        declared.push("nanoleaf.devices[].secret_handle");
     }
     if let Some(section) = config.meross.as_ref().filter(|section| section.enabled) {
         if section
@@ -4510,7 +4527,7 @@ pub(crate) fn first_write_adapter_section(config: &DaemonConfig) -> Option<&'sta
         .and_then(|federation| federation.edge.as_ref())
         .is_some_and(|edge| edge.enabled);
 
-    let candidates: [(&'static str, bool); 42] = [
+    let candidates: [(&'static str, bool); 43] = [
         ("flows", config.flows.enabled),
         ("hue", config.hue.as_ref().is_some_and(|s| s.enabled)),
         ("lutron", config.lutron.as_ref().is_some_and(|s| s.enabled)),
@@ -4585,6 +4602,7 @@ pub(crate) fn first_write_adapter_section(config: &DaemonConfig) -> Option<&'sta
         ),
         ("nest", config.nest.as_ref().is_some_and(|s| s.enabled)),
         ("sonoff", config.sonoff.as_ref().is_some_and(|s| s.enabled)),
+        ("nanoleaf", config.nanoleaf.as_ref().is_some_and(|s| s.enabled)),
         ("meross", config.meross.as_ref().is_some_and(|s| s.enabled)),
         ("govee", config.govee.as_ref().is_some_and(|s| s.enabled)),
         ("wiz", config.wiz.as_ref().is_some_and(|s| s.enabled)),

@@ -1,51 +1,25 @@
-[![ci](https://github.com/anomalyco/totem/actions/workflows/ci.yml/badge.svg?branch=dev)](https://github.com/anomalyco/totem/actions/workflows/ci.yml) [![License: MIT or Apache 2.0](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue.svg)](#license)
+<img src="apps/totem-ui/assets/haphome.png" width="156" alt="HapHome">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-  <img src="docs/images/home-light.png" alt="The Totem app showing rooms in the sidebar, an approval banner at the top asking whether an assistant may unlock the front lock, and room cards with controls for fans, blinds, lights, sprinklers, the thermostat, the alarm and sensors.">
-</picture>
+# HapHome
 
-One place to run and automate your smart home. A single local Rust hub (`totemd`), a web and macOS app, a CLI (`totem`), local routines and scenes, an Apple Home Bridge, and an MCP server (`totem-mcp`) with MCP events.
+HapHome is a local smart home hub forked from [Totem](https://github.com/anomalyco/totem). It adds direct Nanoleaf Essentials light control, a web dashboard, routines and scenes. Leave the lights in Apple Home while setting up HapHome. No Apple Home bridge is needed for the Nanoleaf integration.
 
-> **Experimental.** Totem is early software (0.1.0). Philips Hue, Lutron Caseta, Insteon, Home Assistant, Weather, and Sunrise and sunset have run on real hardware; the rest are protocol-tested. Open an issue if something misbehaves with your gear.
-
----
-
-`totemd` talks to your devices directly over your home network and serves the app on `127.0.0.1:8787`. Control lights, locks, climate, sensors and media from a browser, `Totem.app`, a terminal, Apple Home or an AI assistant. Write automations as plain sentences, save scenes, and hold sensitive changes (locks, garage doors, covers, valves and the alarm) for your approval before anything moves.
+> **Experimental.** Upstream has run Philips Hue, Lutron Caseta, Insteon, Home Assistant, Weather, and Sunrise and sunset on real hardware. HapHome’s Nanoleaf support still needs testing with real bulbs.
 
 ## Install
 
-Install on macOS or Linux into `~/.totem` (installs `totemd`, `totem`, `totem-mcp`, and the web app, and adds `~/.totem/bin` to your `PATH`):
+From a checkout of this fork, run the following on Linux with Rustup, Git, Python 3, a C toolchain and pkg-config installed. The first build compiles the hub and the web app and can take a while. The upstream Totem release installer does not include HapHome.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install | bash
+./install-haphome
+~/.haphome/bin/haphomed
 ```
 
-On Apple Silicon Macs, pass `--app` to also install signed `Totem.app` (`curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install | bash -s -- --app`). Pass `--channel stable|beta|dev` to choose a release channel (defaults to `dev` while experimental), or remove the installation anytime with `rm -rf ~/.totem`.
+In another terminal, run `~/.haphome/bin/haphomed token` and open the private sign-in link. The web app defaults to `http://127.0.0.1:8788`. Keep the link, codes and tokens private. Configuration lives in `~/.config/haphome/haphome.toml` and state in `~/.local/share/haphome`.
 
-Or run the container image from GitHub Container Registry:
+Choose **Settings → Integrations → Nanoleaf Essentials**. See [pairing instructions](docs/integrations.md#nanoleaf-essentials) for the two supported models. Test one light before adding others.
 
-```sh
-docker run -d --name totem --restart unless-stopped -p 127.0.0.1:8787:8787 -v totem-data:/var/lib/totem ghcr.io/anomalyco/totem
-```
-
-See [docs/install-docker.md](docs/install-docker.md) for Compose, host networking (needed for device discovery and Apple Home on Linux), and custom configuration.
-
-Or paste this into your coding agent: *"Install Totem with `curl -fsSL https://raw.githubusercontent.com/anomalyco/totem/dev/install | bash`, start `totemd`, and add my devices with `totem`."*
-
-Other install guides: [macOS and Linux install](docs/install.md), [start at login on macOS](docs/start-at-login-mac.md), [Linux systemd service](docs/install-systemd.md), and [the macOS app](docs/app.md#the-macos-app).
-
-### First start
-
-```sh
-totemd          # starts the hub in the foreground (Ctrl-C stops it)
-totemd token    # prints the access token and a one-click sign-in link
-totem status    # checks the hub from this computer
-```
-
-On first start, `totemd` creates `~/.config/totem/totem.toml` and `~/.local/share/totem/` (state database, activity history, encrypted vault, `access-token`, and `vault.key`), listens on `http://127.0.0.1:8787`, and starts local device discovery. Run `totemd token` in your own terminal and open the sign-in link in your browser. Keep the token out of shared logs and agent chats.
-
-See [docs/first-run.md](docs/first-run.md) for sign-in details and [docs/uninstall.md](docs/uninstall.md) to remove the hub.
+The following upstream examples use `totem`, `totemd` and `totem-mcp`. Use `~/.haphome/bin/haphome`, `~/.haphome/bin/haphomed` and `~/.haphome/bin/haphome-mcp` with this install. The original crate and protocol names remain compatible with Totem.
 
 ## Adding devices
 
@@ -82,7 +56,7 @@ See [docs/adding-devices.md](docs/adding-devices.md) for app, CLI, and config-fi
 | TP-Link Kasa and Tapo | TP-Link plugs, power strips, switches and bulbs | Each device's address; for Tapo, the TP-Link account |
 | Z-Wave | Z-Wave devices through a Z-Wave JS server | Z-Wave JS server and its address |
 
-All 53 integrations, with examples and setup notes, are in [docs/integrations.md](docs/integrations.md).
+All 54 integrations, with examples and setup notes, are in [docs/integrations.md](docs/integrations.md).
 
 ## Using it
 
@@ -167,7 +141,7 @@ Add `--json` to any `totem` command for machine-readable output. On another comp
 
 ## Security
 
-- **Local by default.** `totemd` binds `127.0.0.1:8787`, opens no router ports, and uses no cloud relay. To reach it from your LAN, set `bind_addr = "0.0.0.0:8787"` under `[daemon]`. For remote access, put it behind a VPN or HTTPS reverse proxy ([docs/remote-access.md](docs/remote-access.md)).
+- **Local by default.** `totemd` binds `127.0.0.1:8788`, opens no router ports, and uses no cloud relay. To reach it from your LAN, set `bind_addr = "0.0.0.0:8788"` under `[daemon]`. For remote access, put it behind a VPN or HTTPS reverse proxy ([docs/remote-access.md](docs/remote-access.md)).
 - **Scoped access and approvals.** Mint separate tokens for `family`, `guest`, `agent`, or `admin` roles with `totemd access mint`. Sensitive actions from routines, family members, or Apple Home require approval; `guest` and `agent` tokens cannot perform or approve them.
 - **Host and network boundaries.** The hub refuses unknown `Host` headers (add custom LAN or proxy names to `allowed_hosts`), isolates each integration to its configured addresses, and stores device credentials in an encrypted vault (`vault.bin`).
 
@@ -179,7 +153,7 @@ Full details in [docs/security.md](docs/security.md).
 - **Logs:** terminal stdout when run directly, `~/Library/Logs/totem/totemd.log` on macOS login agent, `journalctl -u totem -f` on systemd, or `docker compose logs -f totem` in Docker. Set `log_level = "debug"` under `[daemon]` for verbose output.
 - **Web app not installed:** run `totemd check` to see the folder the hub checked, verify `share/totem/ui` from the release archive is present, or set `ui_dir` under `[daemon]`.
 - **Invalid access token:** run `totemd token` on the hub machine and open the new sign-in link.
-- **Cannot reach from a phone or custom hostname:** set `bind_addr = "0.0.0.0:8787"` under `[daemon]`, and add any custom hostname (such as `totem.home.arpa`) to `allowed_hosts`.
+- **Cannot reach from a phone or custom hostname:** set `bind_addr = "0.0.0.0:8788"` under `[daemon]`, and add any custom hostname (such as `totem.home.arpa`) to `allowed_hosts`.
 - **Slow web app over plain HTTP (especially Safari):** non-localhost plain HTTP disables WebGPU; Totem falls back to WebGL2, which needs hardware acceleration enabled (or serve over HTTPS for WebGPU).
 
 See [docs/troubleshooting.md](docs/troubleshooting.md) for full diagnostics and [docs/README.md](docs/README.md) for the complete user guide.

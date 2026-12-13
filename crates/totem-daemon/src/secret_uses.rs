@@ -277,6 +277,7 @@ pub fn secret_uses(config: &DaemonConfig) -> Vec<SecretUse> {
     per_device!(ev, chargers, "chargers", secret_handle);
     per_device!(irrigation, controllers, "controllers", secret_handle);
     per_device!(sonoff, devices, "devices", secret_handle);
+    per_device!(nanoleaf, devices, "devices", secret_handle);
     per_device!(meross, devices, "devices", secret_handle);
     per_device!(bambu, printers, "printers", access_code_handle);
     per_device!(hvac, controllers, "controllers", secret_handle);

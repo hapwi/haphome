@@ -255,6 +255,36 @@ fn is_matter_device_candidate(candidate: &DiscoveredFlowCandidate) -> bool {
     instance.contains("._matter._tcp") || instance.contains("._matterc._udp")
 }
 
+fn nanoleaf_model(payload: &DiscoveryFoundPayload) -> Option<&'static str> {
+    if payload.transport != totem_adapter_discovery::DiscoveryTransport::Mdns {
+        return None;
+    }
+    let service = payload.service_type.trim_end_matches('.').to_ascii_lowercase();
+    let service = service.strip_suffix(".local").unwrap_or(&service);
+    match (service, payload.properties.get("md")?.as_str(), payload.port) {
+        ("_ltpdu._udp", "NL45", Some(5683)) => Some("NL45"),
+        ("_nanoleafapi._tcp", "NL75K1", Some(16021)) => Some("NL75K1"),
+        _ => None,
+    }
+}
+
+fn nanoleaf_item(payload: &DiscoveryFoundPayload, config: &DaemonConfig, cidrs: &[String]) -> Option<FoundItem> {
+    let model = nanoleaf_model(payload)?;
+    let address = payload.addresses.iter().find_map(|host| {
+        let ip = crate::nanoleaf::address(host, model).ok()?;
+        totem_adapter_vault::network::ip_in_cidrs(ip, cidrs).then(|| ip.to_string())
+    })?;
+    let name = advertised::advertised_identity(&payload.instance_name, &payload.service_type, &payload.properties)
+        .name.unwrap_or_else(|| format!("Nanoleaf {model}"));
+    let already_added = config.nanoleaf.as_ref().is_some_and(|s| s.devices.iter().any(|d| d.host == address));
+    let values = FieldValues::from_iter([("devices".into(), json!([{"name":name,"host":address,"model":model}]))]);
+    Some(FoundItem {
+        found_id: found_id(&payload.fingerprint), integration: "nanoleaf".into(), name,
+        address, model: Some(model.into()), values, already_added,
+        last_seen_ms: payload.last_seen.timestamp_millis(),
+    })
+}
+
 pub fn found_item(
     candidate: &DiscoveredFlowCandidate,
     config: &DaemonConfig,
@@ -490,6 +520,7 @@ pub(crate) struct AdminSnapshot {
     editing: Option<IntegrationSettings>,
     pub(crate) books: Arc<Books>,
     config: Arc<DaemonConfig>,
+    lights: Vec<(chrono::DateTime<chrono::Utc>, FoundItem)>,
     candidates: Vec<(chrono::DateTime<chrono::Utc>, DiscoveredFlowCandidate)>,
 }
 
@@ -498,6 +529,7 @@ impl AdminSnapshot {
         watch::channel(Arc::new(Self {
             books: Arc::new(Books { base: Arc::new(base), managed: merge.managed, known: merge.known }),
             config: Arc::new(merge.config),
+            lights: Vec::new(),
             candidates: Vec::new(), editing: None, edit_epoch: 0,
         })).0
     }
@@ -511,6 +543,7 @@ impl AdminSnapshot {
         let cidrs = local_cidrs(&self.config);
         self.candidates.iter().filter(move |(expires, _)| *expires > now)
             .filter_map(move |(_, candidate)| found_item(candidate, &self.config, &cidrs))
+            .chain(self.lights.iter().filter(move |(expires, _)| *expires > now).map(|(_, item)| item.clone()))
     }
 }
 
@@ -572,7 +605,11 @@ impl FoundCache {
         let entries = kept
             .into_iter()
             .filter(|payload| payload.expires_at > now)
-            .filter_map(|payload| Some((registry.record_candidate(&payload)?.fingerprint, payload)))
+            .filter_map(|payload| {
+                let key = if nanoleaf_model(&payload).is_some() { payload.fingerprint.clone() }
+                    else { registry.record_candidate(&payload)?.fingerprint };
+                Some((key, payload))
+            })
             .collect();
         Self { file, entries }
     }
@@ -709,9 +746,13 @@ impl AdminActor {
             .discovered_candidates.into_iter().filter_map(|candidate| {
                 Some((self.found.entries.get(&candidate.fingerprint)?.expires_at, candidate))
             }).collect();
+        let config = self.runtime.config();
+        let cidrs = local_cidrs(&config);
+        let lights = self.found.entries.values().filter_map(|payload|
+            Some((payload.expires_at, nanoleaf_item(payload, &config, &cidrs)?))).collect();
         let edit_epoch = self.published.borrow().edit_epoch;
         self.published.send_replace(Arc::new(AdminSnapshot {
-            books: self.books.clone(), config: self.runtime.config(), candidates, editing: None, edit_epoch,
+            books: self.books.clone(), config, candidates, lights, editing: None, edit_epoch,
         }));
     }
 
@@ -767,7 +808,10 @@ impl AdminActor {
                     self.finish_pairing(&id, step).await;
                 }
                 AdminCmd::Found(payload) => {
-                    if let Some(candidate) = self.registry.record_candidate(&payload) {
+                    if nanoleaf_model(&payload).is_some() {
+                        self.found.found(payload.fingerprint.clone(), *payload);
+                        self.publish();
+                    } else if let Some(candidate) = self.registry.record_candidate(&payload) {
                         self.found.found(candidate.fingerprint, *payload);
                         self.publish();
                     }
@@ -1174,6 +1218,15 @@ impl AdminActor {
         if enabled && Self::watch_only(&candidate) && crate::config::first_write_adapter_section(&candidate).is_some() {
             return Err(watch_only());
         }
+        // Exchange new codes before touching the vault. Never persist the printed PIN.
+        let paired;
+        let values = if id == "nanoleaf" {
+            paired = crate::nanoleaf::pair(values).await.map_err(|message|
+                err(StatusCode::UNPROCESSABLE_ENTITY, "pairing_failed", message))?;
+            &paired
+        } else {
+            values
+        };
         let mut undo = Vec::new();
         let kept = self.store_secrets(spec, values, handles, &mut undo).and_then(|()| {
             Arc::make_mut(&mut self.books).known.write_file(&current.daemon.data_dir, id, &contents)
@@ -2417,6 +2470,30 @@ mod tests {
             found_item(&bare_device_port, &config, &cidrs).is_none(),
             "port 5540 Matter device must not be offered as a Matter sidecar"
         );
+    }
+
+    #[test]
+    fn nanoleaf_discovery_prefills_the_matching_local_transport() {
+        let now = chrono::Utc::now();
+        let config = DaemonConfig::default();
+        let cidrs = local_cidrs(&config);
+        for (service, model, ip, port) in [
+            ("_ltpdu._udp.local.", "NL45", "fd00::123", 5683),
+            ("_nanoleafapi._tcp.local.", "NL75K1", "10.0.0.25", 16021),
+        ] {
+            let mut payload = DiscoveryFoundPayload {
+                fingerprint: "sample".into(), transport: totem_adapter_discovery::DiscoveryTransport::Mdns,
+                scope: "local".into(), service_type: service.into(), instance_name: format!("Sample.{service}"),
+                host: None, addresses: vec!["203.0.113.1".into(), ip.into()], port: Some(port),
+                location: None, properties: BTreeMap::from([("md".into(), model.into())]),
+                first_seen: now, last_seen: now, expires_at: now, ttl_secs: 60, matched_adapters: vec![],
+            };
+            let found = nanoleaf_item(&payload, &config, &cidrs).unwrap();
+            assert_eq!(found.values["devices"][0]["host"], ip);
+            assert_eq!(found.values["devices"][0]["model"], model);
+            payload.addresses.pop();
+            assert!(nanoleaf_item(&payload, &config, &cidrs).is_none());
+        }
     }
 
     #[test]

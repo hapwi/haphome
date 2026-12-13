@@ -175,7 +175,7 @@ fn left_rail(s: &State, k: &Kit, dark: bool) -> El {
                 .gap(9.0)
                 .child(totem_mark(k))
                 .child(
-                    text("Totem")
+                    text("HapHome")
                         .key("brand-name")
                         .font(ty_page_title())
                         .color(k.c.text_base),
@@ -747,7 +747,7 @@ fn totem_mark(k: &Kit) -> El {
     static MARK_PIXELS: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
     let pixels = MARK_PIXELS.get_or_init(|| {
         let p = rune::Pixels::new();
-        p.set(64, 64, include_bytes!("../../assets/totem-icon-64.rgba").to_vec());
+        p.set(64, 64, include_bytes!("../../assets/haphome-64.rgba").to_vec());
         p
     });
     el().key("totem-mark")
@@ -932,7 +932,7 @@ fn compact_header(k: &Kit, title: &str, trailing: El) -> El {
                 .gap(9.0)
                 .child(totem_mark(k))
                 .child(
-                    text("Totem")
+                    text("HapHome")
                         .key("brand-name")
                         .font(ty_page_title())
                         .color(k.c.text_base),

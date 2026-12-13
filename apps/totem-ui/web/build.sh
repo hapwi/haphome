@@ -38,8 +38,7 @@ trap 'rm -rf "$staging"' EXIT
 
 wasm-bindgen --target web --no-typescript --remove-name-section --out-dir "$staging" --out-name app "$wasm"
 cp "$ui_dir/web/index.html" "$staging/index.html"
-cp "$ui_dir/assets/totem-icon-64.png" "$staging/icon.png" 2>/dev/null \
-    || cp "$ui_dir/assets/totem-icon-512.png" "$staging/icon.png"
+cp "$ui_dir/assets/haphome-512.png" "$staging/icon.png"
 
 # Rune draws its first frames with a cut-down Inter and then fetches the full faces from beside
 # app.js; ship them so text in every language renders once the page has loaded.

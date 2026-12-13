@@ -53,9 +53,9 @@ type CliResult<T = ()> = Result<T, CliError>;
 #[command(
     name = "totemd",
     version,
-    about = "Totem home hub. Run it with no command to start the hub.",
-    after_help = "Configuration is read from --config, $TOTEM_CONFIG, ./totem.toml, \
-                  /etc/totem/totem.toml or ~/.config/totem/totem.toml, in that order.\n\
+    about = "HapHome local hub. Run it with no command to start the hub.",
+    after_help = "HapHome reads --config, $HAPHOME_CONFIG or \
+                  ~/.config/haphome/haphome.toml, in that order.\n\
                   Exit codes: 0 ok, 1 failed while running, 2 bad command line or configuration."
 )]
 struct Cli {

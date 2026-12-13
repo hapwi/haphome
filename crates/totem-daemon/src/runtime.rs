@@ -1002,6 +1002,7 @@ fn integration_enabled(config: &DaemonConfig, id: &str) -> bool {
         "room_presence" => on!(room_presence),
         "nest" => on!(nest),
         "sonoff" => on!(sonoff),
+        "nanoleaf" => on!(nanoleaf),
         "meross" => on!(meross),
         "govee" => on!(govee),
         "wiz" => on!(wiz),
@@ -1307,6 +1308,16 @@ async fn start_integration(
             start_nest_adapter(supervisor, grants, section!(nest), vault, history).await
         }
         "sonoff" => start_sonoff_adapters(supervisor, grants, section!(sonoff), vault).await,
+        "nanoleaf" => {
+            for device in &section!(nanoleaf).devices {
+                let token = resolve_config_secret(vault, "nanoleaf.secret_handle",
+                    &format!("/adapters/{}", device.name), device.secret_handle.as_deref().unwrap_or_default())?;
+                let app = crate::nanoleaf::build(device, token)
+                    .map_err(|err| adapter_failed("nanoleaf", err))?;
+                start_guarded_root_adapter(supervisor, grants, Arc::new(app))?;
+            }
+            Ok(())
+        }
         "meross" => start_meross_adapters(supervisor, &ctx.grants, section!(meross), vault).await,
         "govee" => start_govee_adapter(supervisor, grants, section!(govee)).await,
         "wiz" => start_wiz_adapter(supervisor, grants, section!(wiz)).await,

@@ -289,6 +289,7 @@ fn running_health_named(
 /// first attempt whether its device answered.
 pub const DEVICE_LIST_INTEGRATIONS: &[&str] = &[
     "camera", "tplink", "wled", "tuya", "frigate", "solar", "ev", "irrigation", "sonoff",
+    "nanoleaf",
     "meross", "bambu", "hvac",
 ];
 
@@ -305,7 +306,7 @@ pub fn first_answer_within(id: &str) -> Option<Duration> {
         // A round of UDP polls: a light that is there answers the first one.
         "lifx" | "govee" | "wiz" | "ble" => 15,
         // Local devices asked over HTTP or a short TCP connection.
-        "shelly" | "tplink" | "wled" | "tuya" | "sonoff" | "meross" | "camera" | "tv" | "appletv"
+        "shelly" | "tplink" | "wled" | "tuya" | "sonoff" | "nanoleaf" | "meross" | "camera" | "tv" | "appletv"
         | "cast" | "sonos" | "media" | "esphome" | "ups" | "vacuum" | "irrigation" | "ev" | "solar"
         | "hvac" | "bambu" | "frigate" | "hue" | "lutron" | "homekit_controller" | "insteon" => 20,
         // Brokers, bridges and services that take a connection and a first sync.
@@ -498,6 +499,7 @@ pub const INTEGRATION_IDS: &[&str] = &[
     "room_presence",
     "nest",
     "sonoff",
+    "nanoleaf",
     "meross",
     "govee",
     "wiz",
@@ -569,6 +571,7 @@ pub fn display_name(id: &str) -> &str {
         "room_presence" => "Room presence",
         "nest" => "Google Nest",
         "sonoff" => "Sonoff",
+        "nanoleaf" => "Nanoleaf Essentials",
         "meross" => "Meross",
         "govee" => "Govee",
         "wiz" => "WiZ",

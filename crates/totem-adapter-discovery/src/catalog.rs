@@ -112,6 +112,28 @@ impl DiscoveryCatalog {
         Self {
             rules: vec![
                 CatalogRule {
+                    adapter_id: "totem-adapter-nanoleaf".to_string(),
+                    rule_name: "mdns-nanoleaf-thread".to_string(),
+                    display_name: "Nanoleaf Essentials".to_string(),
+                    third_party: false,
+                    transport: DiscoveryTransport::Mdns,
+                    service_type: Some("_ltpdu._udp".to_string()),
+                    instance_prefix: None,
+                    properties_equals: BTreeMap::new(),
+                    properties_contains: BTreeMap::new(),
+                },
+                CatalogRule {
+                    adapter_id: "totem-adapter-nanoleaf".to_string(),
+                    rule_name: "mdns-nanoleaf-wifi".to_string(),
+                    display_name: "Nanoleaf Essentials".to_string(),
+                    third_party: false,
+                    transport: DiscoveryTransport::Mdns,
+                    service_type: Some("_nanoleafapi._tcp".to_string()),
+                    instance_prefix: None,
+                    properties_equals: BTreeMap::new(),
+                    properties_contains: BTreeMap::new(),
+                },
+                CatalogRule {
                     adapter_id: "totem-adapter-homekit".to_string(),
                     rule_name: "mdns-hap".to_string(),
                     display_name: "HomeKit Accessory Protocol".to_string(),

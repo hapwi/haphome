@@ -1,9 +1,9 @@
-//! The short human banner `totemd` prints on stderr once the hub is running.
+//! The short human banner `haphomed` prints on stderr once the hub is running.
 //!
 //! ```text
-//! Totem 0.1.0 is running
+//! HapHome 0.1.0 is running
 //!   Open      http://127.0.0.1:8787
-//!   Sign in   run `totemd token` for a one-click link
+//!   Sign in   run `haphomed token` for a one-click link
 //!   Running   6 integrations
 //!   Problem   hue: could not reach the bridge at 192.0.2.5 (retrying in 30s)
 //! ```
@@ -111,19 +111,19 @@ pub struct BannerInput<'a> {
 
 /// Renders the banner.
 pub fn render(input: &BannerInput<'_>) -> String {
-    let mut out = format!("Totem {} is running\n", input.version);
+    let mut out = format!("HapHome {} is running\n", input.version);
     out.push_str(&format!("  {:<10}{}\n", "Open", open_url(input.http_addr)));
     if let Some([reach, plain]) = network_notice(input.http_addr) {
         out.push_str(&format!("  {:<10}{reach}\n", "Network"));
         out.push_str(&format!("  {:<10}{plain}\n", ""));
     }
     out.push_str(&format!(
-        "  {:<10}run `totemd token` for a one-click link\n",
+        "  {:<10}run `haphomed token` for a one-click link\n",
         "Sign in"
     ));
     if input.homekit {
         out.push_str(&format!(
-            "  {:<10}run `totemd homekit` for the pairing code\n",
+            "  {:<10}run `haphomed homekit` for the pairing code\n",
             "Apple Home"
         ));
     }
@@ -195,9 +195,9 @@ mod tests {
         });
         assert_eq!(
             text,
-            "Totem 0.1.0 is running\n\
+            "HapHome 0.1.0 is running\n\
              \x20 Open      http://127.0.0.1:8787\n\
-             \x20 Sign in   run `totemd token` for a one-click link\n\
+             \x20 Sign in   run `haphomed token` for a one-click link\n\
              \x20 Running   1 integration\n\
              \x20 Problem   hue: could not reach the bridge at 192.0.2.5 (retrying in 30s)\n"
         );
@@ -237,7 +237,7 @@ mod tests {
              \x20           it speaks plain HTTP, so use this only on a network you trust\n"
         ));
         assert!(text.contains("no integrations yet"));
-        assert!(text.contains("`totemd homekit`"));
+        assert!(text.contains("`haphomed homekit`"));
     }
 
     #[test]

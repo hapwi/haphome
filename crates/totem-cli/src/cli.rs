@@ -11,12 +11,12 @@ pub const EXIT_CODES: &str = "Exit codes: 0 done, 1 failed, 2 usage, 3 can't rea
 4 not signed in or not allowed, 5 not found. `totem dev adapter` keeps its own: 64 usage, 2 a \
 package asks for more than before, 3 a revoked package.";
 
-const ABOUT: &str = "Control your Totem home from the terminal.";
+const ABOUT: &str = "Control HapHome from the terminal.";
 
-const LONG_ABOUT: &str = "Control your Totem home from the terminal.
+const LONG_ABOUT: &str = "Control HapHome from the terminal.
 
-On the hub's own machine no flags are needed: totem finds the hub's address and access \
-token the same way totemd finds its configuration. Elsewhere, pass --url and --token (or \
+On the hub's own machine no flags are needed: haphome finds the hub's address and access \
+token the same way haphomed finds its configuration. Elsewhere, pass --url and --token (or \
 set TOTEM_URL and TOTEM_TOKEN). Name devices the way the app does, by name or as \
 Room/Name, in any case.";
 

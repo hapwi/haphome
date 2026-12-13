@@ -176,6 +176,7 @@ pub fn integration_definitions(id: &str, config: &DaemonConfig) -> Option<Vec<Sc
             all.extend(one(totem_adapter_media::media_status_schema()));
             all
         }
+        "nanoleaf" => crate::nanoleaf::definitions(),
         "meross" => totem_adapter_meross::adapter::meross_schemas(),
         "mqtt" => totem_adapter_mqtt::schemas::all_mqtt_schemas(),
         "nest" => totem_adapter_nest::adapter::nest_schemas_with_history(history),

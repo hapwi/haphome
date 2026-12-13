@@ -4,7 +4,7 @@ Every built-in integration, with what it connects, how to add it, and a working 
 example. Addresses like `192.168.1.11` are placeholders for your own network.
 
 Most integrations can be added from **Settings > Integrations** in the app or with
-`totem integrations add <id>` (run `totem integrations available <id>` to list fields): 38 are
+`totem integrations add <id>` (run `totem integrations available <id>` to list fields): 39 are
 added with a short form, and Philips Hue and Lutron Caseta pair with the bridge. The other 13
 need settings better kept in `totem.toml`, such as rules, people, or a cloud sign-in. Any
 integration can also be configured in `totem.toml` (see
@@ -37,6 +37,7 @@ checks this table against the hub's own list.
 | [TP-Link Kasa and Tapo](#tp-link-kasa-and-tapo) | `tplink` | Lights | Form | Simulated devices |
 | [Tuya](#tuya) | `tuya` | Lights | Form | Simulated devices |
 | [WiZ](#wiz) | `wiz` | Lights | Form | Simulated devices |
+| [Nanoleaf Essentials](#nanoleaf-essentials) | `nanoleaf` | Lights | Form | Simulated devices |
 | [WLED](#wled) | `wled` | Lights | Form | Simulated devices |
 | [Apple Home](#apple-home) | `homekit` | Bridges and hubs | Form | Simulated devices |
 | [Home Assistant](#home-assistant) | `ha_bridge` | Bridges and hubs | Form | Real equipment |
@@ -308,6 +309,15 @@ allowed_cidrs = ["192.168.1.22/32"]
 | `family` | detected | Force `"plug"`, `"outlet"`, `"dimmer"` or `"bulb"`. |
 | `secret_handle` | none | Sign-in for `"klap"` devices, from the vault. |
 | `poll_interval_secs` | `15` | How often to read the device. |
+
+### Nanoleaf Essentials
+
+Use **Settings → Integrations → Found on your network** or **Add an integration → Nanoleaf Essentials**. Give each bulb a distinct name. Confirm its address and model before entering credentials. Discovery is unauthenticated. Only pair on a trusted home network.
+
+- **NL45 (Thread)** uses the local IPv6 address advertised by `_ltpdu._udp` on port 5683. Keep the Thread border router running and enter the eight-digit code from the bulb. HapHome exchanges it for an access token using [legacy LTPDU](https://github.com/Jaano/nanoleaf_lights/blob/main/LTPDU.md).
+- **NL75K1 (Wi-Fi)** uses the local IPv4 address advertised by `_nanoleafapi._tcp` on port 16021. Open the [API pairing window](https://nanoleaf.atlassian.net/wiki/spaces/nlapid/pages/2296381472/) in the Nanoleaf app, enter `pair` in the credential field and save within 30 seconds. An existing Nanoleaf OpenAPI token also works. This API uses local HTTP.
+
+HapHome saves each token in its vault. Check power and brightness, then verify Siri still works. To add another bulb, select its discovery entry or open **Change settings → Add another device**. Leave saved credentials blank. If an address changes, update the address in settings. State refreshes after commands and every 15 seconds. Failed pairing does not require removing a bulb from Apple Home.
 
 ### WLED
 

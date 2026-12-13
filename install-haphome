@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build a local checkout. No upstream release downloads or automatic service changes.
+set -euo pipefail
+cd "$(dirname "$0")"
+for program in cargo rustup python3; do
+    command -v "$program" >/dev/null || { echo "Install $program first." >&2; exit 1; }
+done
+prefix="${HAPHOME_INSTALL_DIR:-$HOME/.haphome}"
+mkdir -p "$prefix/bin" "$prefix/share/totem"
+prefix=$(cd "$prefix" && pwd)
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+export CARGO_TARGET_DIR="$PWD/target"
+version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3; exit }' apps/totem-ui/Cargo.lock)
+export PATH="$prefix/tools/bin:$PATH"
+if [[ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $version" ]]; then
+    cargo install --locked --root "$prefix/tools" --version "=$version" wasm-bindgen-cli
+fi
+cargo build --locked --release -p totem-daemon -p totem-cli -p totem-mcp
+bash apps/totem-ui/web/build.sh
+stage=$(mktemp -d "$prefix/.stage.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cp -R apps/totem-ui/dist "$stage/ui"
+for suffix in d '' -mcp; do
+    install -m 755 "target/release/totem$suffix" "$stage/haphome$suffix"
+done
+if [[ -d "$prefix/share/totem/ui" ]]; then
+    mv "$prefix/share/totem/ui" "$stage/previous"
+fi
+mv "$stage/ui" "$prefix/share/totem/ui"
+mv "$stage"/haphome* "$prefix/bin/"
+printf 'Start with %s/bin/haphomed\nIn another terminal run %s/bin/haphomed token\n' "$prefix" "$prefix"

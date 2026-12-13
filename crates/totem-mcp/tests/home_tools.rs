@@ -331,7 +331,7 @@ async fn ordinary_changes_go_straight_through_and_mistakes_read_as_words() {
     assert!(!is_error);
     assert_eq!(rooms["rooms"].as_array().unwrap().len(), 2, "{rooms}");
     let (_, status) = call(&assistant, "hub_status", json!({})).await;
-    assert_eq!(status["hub"]["name"], json!("Totem"));
+    assert_eq!(status["hub"]["name"], json!("HapHome"));
 }
 
 #[tokio::test]

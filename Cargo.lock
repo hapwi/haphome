@@ -584,6 +584,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "coap-lite"
+version = "0.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87d56a0c1bcd331e7758fd3dd95ed7dd87d118a3b7dc57d60332e17bc97c3f91"
+dependencies = [
+ "coap-message 0.2.3",
+ "coap-message 0.3.7",
+]
+
+[[package]]
+name = "coap-message"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cc888e15f6be910b58fda4f056f673f58fb9348ea45da014283a14e6d2b58ec"
+
+[[package]]
+name = "coap-message"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5716ce4b1742dcb19c3a0afa4837a7052b4a7f13a2bd71cd28a05e90877377d4"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4784,6 +4809,7 @@ dependencies = [
 name = "totem-daemon"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "argon2",
  "async-trait",
  "axum",
@@ -4792,7 +4818,10 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "clap",
+ "coap-lite",
+ "ctr",
  "getrandom 0.4.3",
+ "rand_core 0.6.4",
  "rcgen",
  "regex",
  "reqwest",
@@ -4802,6 +4831,7 @@ dependencies = [
  "rustls-pemfile",
  "serde",
  "serde_json",
+ "sha1",
  "sha2 0.10.9",
  "simulated-home",
  "subtle",
@@ -4886,6 +4916,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "x25519-dalek",
  "zeroize",
 ]
 

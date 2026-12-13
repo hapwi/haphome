@@ -23,6 +23,8 @@ const MAX_COMPRESSION_JUMPS: usize = 32;
 pub const DEFAULT_MDNS_BROWSE_SERVICES: &[&str] = &[
     "_hue._tcp.local",
     "_hap._tcp.local",
+    "_ltpdu._udp.local",
+    "_nanoleafapi._tcp.local",
     "_lutron._tcp.local",
     "_esphomelib._tcp.local",
     "_home-assistant._tcp.local",

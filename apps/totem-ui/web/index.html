@@ -23,7 +23,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <meta name="theme-color" content="#161616">
-<title>Totem</title>
+<title>HapHome</title>
 <script>
   // The app opens in the appearance saved in its preferences (dark unless light was chosen),
   // so the page and its loading cover take the same colours before anything is drawn.
@@ -57,9 +57,9 @@
 </style>
 <div id="loading" role="status" aria-live="polite">
   <img src="icon.png" alt="">
-  <p id="loading-text">Loading Totem…</p>
+  <p id="loading-text">Loading HapHome…</p>
 </div>
-<noscript><p style="color:var(--muted);font:13px system-ui,sans-serif;text-align:center;padding-top:40vh">Totem needs JavaScript to run in a browser.</p></noscript>
+<noscript><p style="color:var(--muted);font:13px system-ui,sans-serif;text-align:center;padding-top:40vh">HapHome needs JavaScript to run in a browser.</p></noscript>
 <script type="module">
 import init from './app.js';
 const loading = document.querySelector('#loading');
@@ -78,7 +78,7 @@ try {
 } catch (error) {
   loading.classList.add('failed');
   document.querySelector('#loading-text').textContent =
-    "Totem couldn't start in this browser. Try a current version of Chrome, Edge, Firefox or Safari.";
+    "HapHome couldn't start in this browser. Try a current version of Chrome, Edge, Firefox or Safari.";
   console.error(error);
 }
 </script>

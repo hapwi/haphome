@@ -89,8 +89,25 @@ pub fn locate(
     Ok(Located::Missing { searched })
 }
 
+// The source installer names its executables haphome, haphomed and haphome-mcp.
+// Keep first-run data separate even when a Totem configuration already exists.
+fn haphome() -> bool {
+    std::env::current_exe().ok().as_deref().and_then(Path::file_name)
+        .is_some_and(|name| matches!(name.to_str(), Some("haphome" | "haphomed" | "haphome-mcp")))
+}
+
 /// Finds the configuration using the real environment and filesystem.
 pub fn locate_from_env(flag: Option<&Path>) -> Result<Located, String> {
+    if haphome() {
+        let env = std::env::var_os("HAPHOME_CONFIG").map(PathBuf::from);
+        if flag.is_some() || env.is_some() {
+            return locate(flag, env.as_deref(), None, Path::exists);
+        }
+        let home = home_dir().ok_or("HapHome needs a home directory")?;
+        let path = first_run_paths(&home).0;
+        return Ok(if path.exists() { Located::Found(path, Origin::Default) }
+            else { Located::Missing { searched: vec![path] } });
+    }
     let env = std::env::var_os(CONFIG_ENV).map(PathBuf::from);
     let home = home_dir();
     locate(flag, env.as_deref(), home.as_deref(), Path::exists)
@@ -105,6 +122,9 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Where a first run writes its configuration and data.
 pub fn first_run_paths(home: &Path) -> (PathBuf, PathBuf) {
+    if haphome() {
+        return (home.join(".config/haphome/haphome.toml"), home.join(".local/share/haphome"));
+    }
     (
         home.join(".config").join("totem").join("totem.toml"),
         home.join(".local").join("share").join("totem"),
@@ -116,6 +136,9 @@ pub fn first_run_paths(home: &Path) -> (PathBuf, PathBuf) {
 /// Refuses to overwrite an existing file.
 pub fn write_starter_config(config_path: &Path, data_dir: &Path) -> Result<(), String> {
     let template = DaemonConfig::default_template(&data_dir.to_string_lossy());
+    let template = if haphome() {
+        template.replace("127.0.0.1:8787", "127.0.0.1:8788").replace("totemd ", "haphomed ").replace("Totem hub", "HapHome hub")
+    } else { template };
     crate::access::write_new_private_file(config_path, template.trim_end().as_bytes())
 }
 
