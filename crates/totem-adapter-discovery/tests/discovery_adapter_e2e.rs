@@ -109,6 +109,15 @@ async fn real_udp_mdns_and_ssdp_emit_found_and_lost_with_catalog_matches() {
         assert!(buf[..len].windows(question.len()).any(|q| q == question), "{service}");
     }
 
+    for service in ["_ltpdu._udp.local", "_nanoleafapi._tcp.local"] {
+        let (len, from) = tokio::time::timeout(Duration::from_secs(2), sender.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(from, mdns_addr);
+        assert_eq!(&buf[..len], totem_adapter_discovery::encode_mdns_ptr_query(&[service], false));
+    }
+
     // 1. Send real RFC 6762/6763 binary mDNS announcements.
     let services = [
         (

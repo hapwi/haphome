@@ -67,6 +67,7 @@ impl Default for DiscoveryAdapterConfig {
 }
 
 struct ActiveEntry {
+    announced_until: chrono::DateTime<Utc>,
     source_key: String,
     payload: DiscoveryFoundPayload,
 }
@@ -267,7 +268,12 @@ impl DiscoveryAdapter {
                 existing.expires_at = existing.expires_at.max(expires_at);
                 existing.matched_adapters = matched_adapters;
 
-                if material_change {
+                // The Found list only receives events, so renew its deadline even
+                // when the address and properties have stayed the same.
+                let renew = existing.expires_at - entry.announced_until
+                    >= ChronoDuration::seconds(i64::from(ttl.div_ceil(2)));
+                if material_change || renew {
+                    entry.announced_until = existing.expires_at;
                     Some(existing.clone())
                 } else {
                     None
@@ -356,6 +362,7 @@ impl DiscoveryAdapter {
                     active.entries.insert(
                         fp,
                         ActiveEntry {
+                            announced_until: expires_at,
                             source_key,
                             payload: payload.clone(),
                         },

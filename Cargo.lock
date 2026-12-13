@@ -3783,6 +3783,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "if-addrs",
  "parking_lot",
  "serde",
  "serde_json",

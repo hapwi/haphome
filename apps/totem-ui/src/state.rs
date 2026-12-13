@@ -868,7 +868,7 @@ pub enum Effect {
     /// Clears `DELETE /v1/admin/error-logs` (Settings > General).
     ClearErrorLogs { generation: u64 },
     /// Desktop only: asks whether a hub answers on this computer, at the address its own
-    /// configuration names (127.0.0.1:8787 by default). Delivers [`Msg::LocalHubFound`].
+    /// configuration names (127.0.0.1:8788 by default). Delivers [`Msg::LocalHubFound`].
     FindLocalHub,
     /// Desktop only: reads the access token of the hub on this computer from its files and
     /// signs in with it ([`Msg::SignInLink`]), or says why not ([`Msg::LocalHubProblem`]).

@@ -124,7 +124,7 @@ pub fn describe(err: &HubError, host: &str) -> Plain {
     let (what, next) = match err {
         HubError::BadAddress => (
             "That address doesn't look right.".to_owned(),
-            "Enter it like http://127.0.0.1:8787.".to_owned(),
+            "Enter it like http://127.0.0.1:8788.".to_owned(),
         ),
         HubError::Unreachable => (
             format!("Can't reach the hub at {host}."),
@@ -136,7 +136,7 @@ pub fn describe(err: &HubError, host: &str) -> Plain {
         ),
         HubError::Unauthorized => (
             "The hub didn't accept this access token.".to_owned(),
-            "Run totemd token on the hub's computer and paste the token it prints.".to_owned(),
+            "Run ~/.haphome/bin/haphomed token on the hub's computer and paste the token it prints.".to_owned(),
         ),
         HubError::Forbidden { message: Some(message) } => (message.clone(), String::new()),
         HubError::Forbidden { message: None } => (
@@ -167,7 +167,7 @@ pub fn describe(err: &HubError, host: &str) -> Plain {
         ),
         HubError::UnexpectedReply => (
             format!("Something answered at {host}, but it isn't a Totem hub."),
-            "Check the address and port. The hub uses port 8787 unless it was changed.".to_owned(),
+            "Check the address and port. The hub uses port 8788 unless it was changed.".to_owned(),
         ),
         HubError::StreamEnded => (
             "Lost the live connection to the hub.".to_owned(),

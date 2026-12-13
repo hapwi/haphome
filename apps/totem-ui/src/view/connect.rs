@@ -11,7 +11,7 @@ use crate::view::{Kit, TITLEBAR_INSET, signal_danger, totem_mark, ty_mono_strong
 
 const FORM_WIDTH: f32 = 380.0;
 /// What a person types on the hub's computer to see the access token.
-const TOKEN_COMMAND: &str = "totemd token";
+const TOKEN_COMMAND: &str = "~/.haphome/bin/haphomed token";
 
 pub(super) fn view(s: &State, k: &Kit, dark: bool) -> El {
     let form = &s.connect;

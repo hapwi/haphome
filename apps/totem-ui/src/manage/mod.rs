@@ -34,7 +34,7 @@ pub const NOT_AVAILABLE: &str =
     "This hub can't add integrations from the app. Update the hub to add them here.";
 /// A member's access token.
 pub const ROOT_ONLY: &str =
-    "This access token can't change integrations. Sign in with the one totemd token prints.";
+    "This access token can't change integrations. Sign in with the one ~/.haphome/bin/haphomed token prints.";
 /// Settings from the hub's own config file.
 pub const READ_ONLY: &str =
     "Set in the hub's config file. Change it there, then restart the hub.";

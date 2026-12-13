@@ -8,6 +8,8 @@
 //! Exit codes: 0 ok, 1 the hub (or a command) failed while running, 2 bad command line or
 //! configuration.
 
+mod tailnet;
+
 use std::io::{BufRead as _, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -330,7 +332,7 @@ async fn run(cli: Cli) -> CliResult {
         Command::Run(args) => run_hub(flag, args).await,
         Command::Init(args) => run_init(args),
         Command::Check => run_check(flag),
-        Command::Token(args) => run_token(flag, args),
+        Command::Token(args) => run_token(flag, args).await,
         Command::Homekit => run_homekit(flag),
         Command::Backup { action } => match action {
             BackupAction::Create(args) => run_backup_create(flag, args).await,
@@ -407,7 +409,11 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
             config_path
         }
     };
-    let config = load_config(&config_path)?;
+    let mut config = load_config(&config_path)?;
+    let mut tailnet_host = tailnet::detect(config.daemon.bind_addr).await;
+    if let Some(host) = &tailnet_host {
+        config.daemon.allowed_hosts.push(host.clone());
+    }
     let error_log_store = std::sync::Arc::new(
         totem_daemon::error_log::LocalErrorLogStore::from_config(&config),
     );
@@ -455,11 +461,11 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
             tokio::select! {
                 res = &mut start_fut => res,
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("Totem stopped before it finished starting");
+                    eprintln!("HapHome stopped before it finished starting");
                     return Ok(());
                 }
                 _ = sigterm.recv() => {
-                    eprintln!("Totem stopped before it finished starting");
+                    eprintln!("HapHome stopped before it finished starting");
                     return Ok(());
                 }
             }
@@ -469,7 +475,7 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
             tokio::select! {
                 res = &mut start_fut => res,
                 _ = tokio::signal::ctrl_c() => {
-                    eprintln!("Totem stopped before it finished starting");
+                    eprintln!("HapHome stopped before it finished starting");
                     return Ok(());
                 }
             }
@@ -481,6 +487,20 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
         }
         other => CliError::Runtime(other.to_string()),
     })?;
+
+    // Only forward after our listener has successfully claimed the port.
+    let serve = if let Some(host) = &tailnet_host {
+        match tailnet::start(host).await {
+            Ok(child) => child,
+            Err(problem) => {
+                eprintln!("Tailscale unavailable ({problem}). Using localhost.");
+                tailnet_host = None;
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     // Say where this hub answers, so `totem` can find it even if totem.toml is later broken.
     if let Err(err) = locate::record_running_hub(
@@ -526,6 +546,7 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
         banner::render(&BannerInput {
             version: env!("CARGO_PKG_VERSION"),
             http_addr: daemon.http_addr(),
+            tailnet_host: tailnet_host.as_deref(),
             integrations: statuses.values().collect(),
             homekit: homekit_on,
             now_ms: supervise::now_ms(),
@@ -581,7 +602,8 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
         }
     };
 
-    eprintln!("Stopping Totem...");
+    drop(serve);
+    eprintln!("Stopping HapHome...");
     // The activity history writes what is still queued as it stops; the process must not exit
     // under it, or a burst just before the stop is lost.
     let recorder_stopped = daemon.recorder_handle().map(|handle| handle.stop_watch());
@@ -608,7 +630,7 @@ async fn run_hub(flag: Option<&Path>, args: RunArgs) -> CliResult {
         }
     }
     stopped?;
-    eprintln!("Totem stopped");
+    eprintln!("HapHome stopped");
     match failure {
         Some(reason) => Err(CliError::Runtime(format!("the hub stopped because {reason}"))),
         None => Ok(()),
@@ -923,7 +945,7 @@ fn run_check(flag: Option<&Path>) -> CliResult {
     Ok(())
 }
 
-fn run_token(flag: Option<&Path>, args: TokenArgs) -> CliResult {
+async fn run_token(flag: Option<&Path>, args: TokenArgs) -> CliResult {
     let path = existing_config(flag)?;
     let config = load_settled(&path)?;
     // One source of truth: while a hub runs, its token is the one it started with. A token
@@ -943,11 +965,25 @@ fn run_token(flag: Option<&Path>, args: TokenArgs) -> CliResult {
         println!("{}", token.token.as_str());
         return Ok(());
     }
+    let addr = config.daemon.bind_addr;
+    let local = banner::open_url(addr);
+    let preferred = match tailnet::detect(addr).await {
+        Some(host)
+            if locate::running_hub_address(&config.daemon.data_dir).as_ref() == Some(&local)
+                && tailnet::active(&host).await =>
+        {
+            Some(format!("https://{host}"))
+        }
+        _ => None,
+    };
     println!("Access token   {}", token.token.as_str());
     println!(
         "Sign-in link   {}",
-        banner::sign_in_link(config.daemon.bind_addr, &token.token)
+        banner::sign_in_link(preferred.as_deref().unwrap_or(&local), &token.token)
     );
+    if preferred.is_some() {
+        println!("Local link     {}", banner::sign_in_link(&local, &token.token));
+    }
     eprintln!("Anyone with this token can control your home. Keep it private.");
     Ok(())
 }

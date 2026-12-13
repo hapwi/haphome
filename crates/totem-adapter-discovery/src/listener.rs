@@ -164,6 +164,44 @@ pub struct UdpMdnsListener {
     task: tokio::task::JoinHandle<()>,
 }
 
+// The default route can be wired while bulbs are visible only over Wi-Fi.
+// Keep one receiving socket and choose the outbound interface for each batch.
+fn mdns_links(interface: Ipv4Addr) -> Vec<Ipv4Addr> {
+    let mut links = Vec::new();
+    if interface.is_unspecified() {
+        for link in if_addrs::get_if_addrs().unwrap_or_default() {
+            if !link.is_oper_up() || link.is_loopback() || link.is_p2p() {
+                continue;
+            }
+            if let std::net::IpAddr::V4(ip) = link.ip() {
+                if ip.is_private() && !links.contains(&ip) {
+                    links.push(ip);
+                }
+            }
+        }
+    }
+    if links.is_empty() {
+        links.push(interface);
+    }
+    links
+}
+
+async fn send_browse(udp: &UdpSocket, target: SocketAddr, links: &[Ipv4Addr], queries: &[Vec<u8>]) {
+    for link in links {
+        if target.ip().is_multicast() {
+            if let Err(err) = socket2::SockRef::from(udp).set_multicast_if_v4(link) {
+                debug!(error = %err, "cannot select mDNS interface");
+                continue;
+            }
+        }
+        for packet in queries {
+            if let Err(err) = udp.send_to(packet, target).await {
+                debug!(error = %err, "mDNS browse query send failed");
+            }
+        }
+    }
+}
+
 impl UdpMdnsListener {
     /// Joins IPv4 mDNS multicast `224.0.0.251:5353` on `interface` (typically `0.0.0.0`) in
     /// passive-only mode.
@@ -190,7 +228,13 @@ impl UdpMdnsListener {
         }
         let bind_addr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, MDNS_PORT);
         socket.bind(&bind_addr.into())?;
-        socket.join_multicast_v4(&MDNS_MULTICAST_V4, &interface)?;
+        let mut links = mdns_links(interface);
+        links.retain(|link| socket.join_multicast_v4(&MDNS_MULTICAST_V4, link).is_ok());
+        if links.is_empty() {
+            socket.join_multicast_v4(&MDNS_MULTICAST_V4, &interface)?;
+            links.push(interface);
+        }
+        socket.set_multicast_ttl_v4(255)?;
         socket.set_nonblocking(true)?;
         let std_sock: std::net::UdpSocket = socket.into();
         let udp = UdpSocket::from_std(std_sock)?;
@@ -198,6 +242,7 @@ impl UdpMdnsListener {
         Ok(Self::from_socket_with_search(
             scope.into(),
             udp,
+            links,
             target,
             if search {
                 DiscoveryCatalog::default_builtin().mdns_browse_services()
@@ -218,6 +263,7 @@ impl UdpMdnsListener {
         Ok(Self::from_socket_with_search(
             scope.into(),
             udp,
+            vec![Ipv4Addr::UNSPECIFIED],
             None,
             Vec::new(),
             ACTIVE_BROWSE_INITIAL_INTERVAL,
@@ -238,6 +284,7 @@ impl UdpMdnsListener {
         Ok(Self::from_socket_with_search(
             scope.into(),
             udp,
+            vec![Ipv4Addr::UNSPECIFIED],
             Some(search_target),
             services,
             initial_interval,
@@ -252,6 +299,7 @@ impl UdpMdnsListener {
     fn from_socket_with_search(
         scope: String,
         udp: UdpSocket,
+        links: Vec<Ipv4Addr>,
         search_target: Option<SocketAddr>,
         services: Vec<String>,
         initial_interval: Duration,
@@ -266,14 +314,23 @@ impl UdpMdnsListener {
         let task = tokio::spawn(async move {
             let mut buf = vec![0u8; MDNS_RECV_BUFFER_BYTES];
             let mut attempt: u32 = 0;
-            let svc_refs: Vec<&str> = services.iter().map(String::as_str).collect();
-            let qu_query = (!svc_refs.is_empty()).then(|| encode_mdns_ptr_query(&svc_refs, true));
-            let qm_query = (!svc_refs.is_empty()).then(|| encode_mdns_ptr_query(&svc_refs, false));
+            // Some bulbs ignore multi-question packets, and unicast replies may land
+            // on another local mDNS listener. Request each bulb service by multicast.
+            let (bulbs, others): (Vec<_>, Vec<_>) = services.iter().map(String::as_str)
+                .partition(|name| matches!(*name, "_ltpdu._udp.local" | "_nanoleafapi._tcp.local"));
+            let mut queries = Vec::new();
+            if !others.is_empty() {
+                queries.push(encode_mdns_ptr_query(&others, true));
+            }
+            for service in bulbs {
+                queries.push(encode_mdns_ptr_query(&[service], false));
+            }
 
-            if let (Some(target), Some(packet)) = (search_target, qu_query.as_deref()) {
-                if let Err(err) = udp.send_to(packet, target).await {
-                    debug!(error = %err, "mDNS initial browse query send failed");
-                }
+            if let Some(target) = search_target {
+                send_browse(&udp, target, &links, &queries).await;
+            }
+            if !others.is_empty() {
+                queries[0] = encode_mdns_ptr_query(&others, false);
             }
 
             let next_delay = |att: u32| active_browse_backoff(att, initial_interval, max_interval);
@@ -311,11 +368,9 @@ impl UdpMdnsListener {
                             }
                         }
                     }
-                    () = &mut search_sleep, if search_target.is_some() && qm_query.is_some() => {
-                        if let (Some(target), Some(packet)) = (search_target, qm_query.as_deref()) {
-                            if let Err(err) = udp.send_to(packet, target).await {
-                                debug!(error = %err, "mDNS periodic browse query send failed");
-                            }
+                    () = &mut search_sleep, if search_target.is_some() && !queries.is_empty() => {
+                        if let Some(target) = search_target {
+                            send_browse(&udp, target, &links, &queries).await;
                         }
                         attempt = attempt.saturating_add(1);
                         search_sleep.as_mut().reset(tokio::time::Instant::now() + next_delay(attempt));

@@ -46,8 +46,8 @@ pub fn network_notice(addr: SocketAddr) -> Option<[String; 2]> {
 /// One-click sign-in link carrying the access token in the URL fragment.
 ///
 /// The fragment never reaches the server or its logs; the web app reads it once.
-pub fn sign_in_link(addr: SocketAddr, token: &str) -> String {
-    format!("{}/#token={token}", open_url(addr))
+pub fn sign_in_link(url: &str, token: &str) -> String {
+    format!("{url}/#token={token}")
 }
 
 /// What the hub created on a first run, shown above the banner.
@@ -101,6 +101,8 @@ pub struct BannerInput<'a> {
     pub version: &'a str,
     /// Address the HTTP listener bound to.
     pub http_addr: SocketAddr,
+    /// Verified private HTTPS authority, if available.
+    pub tailnet_host: Option<&'a str>,
     /// Current integration statuses.
     pub integrations: Vec<&'a IntegrationStatus>,
     /// Whether Apple Home is turned on.
@@ -112,7 +114,12 @@ pub struct BannerInput<'a> {
 /// Renders the banner.
 pub fn render(input: &BannerInput<'_>) -> String {
     let mut out = format!("HapHome {} is running\n", input.version);
-    out.push_str(&format!("  {:<10}{}\n", "Open", open_url(input.http_addr)));
+    let local = open_url(input.http_addr);
+    if let Some(host) = input.tailnet_host {
+        out.push_str(&format!("  {:<10}https://{host}\n  {:<10}{local}\n", "Open", "Local"));
+    } else {
+        out.push_str(&format!("  {:<10}{local}\n", "Open"));
+    }
     if let Some([reach, plain]) = network_notice(input.http_addr) {
         out.push_str(&format!("  {:<10}{reach}\n", "Network"));
         out.push_str(&format!("  {:<10}{plain}\n", ""));
@@ -188,6 +195,7 @@ mod tests {
         let mqtt = status("mqtt", IntegrationState::Running, None);
         let text = render(&BannerInput {
             version: "0.1.0",
+            tailnet_host: None,
             http_addr: "127.0.0.1:8787".parse().expect("addr"),
             integrations: vec![&hue, &mqtt],
             homekit: false,
@@ -208,6 +216,7 @@ mod tests {
         let discovery = IntegrationStatus::starting("discovery", 0);
         let text = render(&BannerInput {
             version: "0.1.0",
+            tailnet_host: None,
             http_addr: "127.0.0.1:8787".parse().expect("addr"),
             integrations: vec![&discovery],
             homekit: false,
@@ -222,11 +231,12 @@ mod tests {
         let addr: SocketAddr = "0.0.0.0:8787".parse().expect("addr");
         assert_eq!(open_url(addr), "http://127.0.0.1:8787");
         assert_eq!(
-            sign_in_link(addr, "totem_root_x"),
+            sign_in_link(&open_url(addr), "totem_root_x"),
             "http://127.0.0.1:8787/#token=totem_root_x"
         );
         let text = render(&BannerInput {
             version: "0.1.0",
+            tailnet_host: None,
             http_addr: addr,
             integrations: Vec::new(),
             homekit: true,
@@ -246,6 +256,7 @@ mod tests {
             let addr: SocketAddr = bind.parse().expect("addr");
             let text = render(&BannerInput {
                 version: "0.1.0",
+                tailnet_host: None,
                 http_addr: addr,
                 integrations: Vec::new(),
                 homekit: false,

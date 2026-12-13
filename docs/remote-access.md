@@ -1,19 +1,36 @@
 # Remote access
 
-Out of the box your hub cannot be reached from outside your home. It listens on your own computer
-(or your home network, if you choose), opens no port on your router, and makes no connection to
-any outside service on your behalf.
+## Tailscale on HapHome
 
-## What the hub offers today
+Start `~/.haphome/bin/haphomed` with the default listener on `127.0.0.1:8788`.
+When the local Tailscale CLI reports a connected device with a MagicDNS name enabled
+for HTTPS, HapHome tries to run [Tailscale Serve](https://tailscale.com/kb/1242/tailscale-serve)
+on port 8788. It checks for a dedicated private route to this hub before printing a link.
+Only this hostname and port are added to the hub’s in-memory list of allowed names.
 
-The hub you install has no remote access setting. To use the app away from home, use one of
-these, which you set up and control yourself:
+1. Connect the phone or computer to the same tailnet. Its access rules must allow TCP port 8788 on the hub.
+2. On the hub, run `~/.haphome/bin/haphomed token`. Open the HTTPS sign-in link on your own device. Keep the link private because it grants control of your home.
+3. In the desktop app, enter the full hub hostname, such as `hub.example.ts.net`, and paste the token separately. The app supplies HTTPS and port 8788 and remembers the address after a successful connection.
+
+The dashboard stays on the tailnet. HapHome never requests Funnel. As with other
+[Tailscale HTTPS certificates](https://tailscale.com/kb/1153/enabling-https), the device’s
+full DNS name can appear in public certificate transparency logs.
+
+If you only see the local link, check `tailscale status`, HTTPS availability, Serve permissions
+and `tailscale serve status`, then restart the hub. HapHome leaves other routes alone.
+It stops its own Serve process at normal shutdown. A matching route you set up separately
+remains under your control. To skip automatic Serve, start the hub with
+`HAPHOME_TAILSCALE=off ~/.haphome/bin/haphomed`. This does not disable existing proxies.
+
+## Other options
+
+For a custom listener or a machine without Tailscale, you can use:
 
 - **A VPN into your home network.** Many routers have one built in. Connect your phone to it and
   open the hub's address on your home network, as if you were at home. This is the simplest and
   safest choice.
 - **A reverse proxy with HTTPS** that you run on a machine you trust, in front of the hub's port
-  8787. The hub itself speaks plain HTTP, so never expose port 8787 to the internet directly.
+  8788. The hub itself speaks plain HTTP, so never expose port 8788 to the internet directly.
 
 Either way, the app still needs an access token, and every token keeps the limits of its role
 (see [Security in plain words](security.md)).
@@ -33,7 +50,7 @@ changes sent from pages on any other name. Behind a proxy that means:
 
   This is needed whether or not the proxy passes that name on. When it does (Caddy does by
   default; nginx with `proxy_set_header Host $host;`), the hub checks the name itself. When the
-  proxy sends its own name for the hub instead, such as `127.0.0.1:8787`, every request looks
+  proxy sends its own name for the hub instead, such as `127.0.0.1:8788`, every request looks
   local to the hub, and the listed name is still what lets the app's own changes through: the
   browser marks each change with the page's address, and the hub compares it with this list.
 - **The proxy answers the outside world.** Make it serve only your name, and refuse requests

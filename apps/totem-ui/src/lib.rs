@@ -764,7 +764,7 @@ mod tests {
     fn a_first_launch_shows_the_connect_screen_not_a_sample_home() {
         let s = State::new(None, None);
         assert!(s.connect.open);
-        assert_eq!(s.connect.address.text, "http://127.0.0.1:8787");
+        assert_eq!(s.connect.address.text, "http://127.0.0.1:8788");
         assert!(s.things.is_empty() && s.events.is_empty() && s.approvals.is_empty());
         assert!(!s.preview_mode);
         assert_eq!(
@@ -856,11 +856,11 @@ mod tests {
     #[test]
     fn connect_submits_saves_on_success_and_returns_to_the_token_on_refusal() {
         let mut s = State::new(None, None);
-        s.connect.address = rune::TextEdit::new("hub.local:8787/");
+        s.connect.address = rune::TextEdit::new("hub.example.ts.net/");
         assert!(update(&mut s, Msg::SubmitConnect).is_empty(), "no token, no attempt");
         s.connect.token = rune::TextEdit::new("secret");
         assert_eq!(update(&mut s, Msg::SubmitConnect), vec![crate::state::Effect::Bootstrap]);
-        assert_eq!(s.config.base_url, "http://hub.local:8787");
+        assert_eq!(s.config.base_url, "https://hub.example.ts.net:8788");
         assert!(s.connect.open && s.connect.submitting);
 
         // A refused token keeps the Connect screen, says why, clears the token field and
@@ -884,7 +884,7 @@ mod tests {
         assert!(effects.iter().any(|e| matches!(
             e,
             crate::state::Effect::SaveConnection(saved)
-                if saved.url == "http://hub.local:8787" && saved.token.as_deref() == Some("secret")
+                if saved.url == "https://hub.example.ts.net:8788" && saved.token.as_deref() == Some("secret")
         )));
     }
 
@@ -918,7 +918,7 @@ mod tests {
             Msg::TransportOffline(crate::hub_error::HubError::Unreachable),
         );
         let problem = s.connection_problem.clone().expect("problem");
-        assert_eq!(problem.what, "Can't reach the hub at 127.0.0.1:8787.");
+        assert_eq!(problem.what, "Can't reach the hub at 127.0.0.1:8788.");
 
         // Retry cancels the pending timer: its late firing must not start a second loop.
         let stale = s.reconnect.generation;

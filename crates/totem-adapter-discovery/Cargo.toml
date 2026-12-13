@@ -10,6 +10,7 @@ description = "Finds supported devices on your home network for Totem with mDNS 
 totem-adapter-sdk = { path = "../totem-adapter-sdk", default-features = false }
 async-trait = { workspace = true }
 chrono = { workspace = true }
+if-addrs = "0.15"
 parking_lot = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

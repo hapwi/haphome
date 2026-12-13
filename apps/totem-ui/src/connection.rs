@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::hub_error::HubError;
 
 /// Address the Connect screen offers first: the hub's default bind.
-pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:8787";
+pub const DEFAULT_HUB_URL: &str = "http://127.0.0.1:8788";
 
 /// First reconnect delay after the hub drops.
 pub const RECONNECT_FIRST_MS: u64 = 1_000;
@@ -17,7 +17,7 @@ pub const RECONNECT_MAX_MS: u64 = 30_000;
 
 /// Normalises what a person typed into a hub address (`scheme://host[:port]`, no trailing `/`).
 ///
-/// A bare `host:port` gets `http://`. Anything else that is not `http` or `https`, is empty, or
+/// Bare MagicDNS names use HTTPS on HapHome’s port. Other bare addresses use HTTP. Anything else that is not `http` or `https`, is empty, or
 /// carries whitespace is refused.
 pub fn normalize_address(input: &str) -> Result<String, HubError> {
     let trimmed = input.trim();
@@ -31,16 +31,25 @@ pub fn normalize_address(input: &str) -> Result<String, HubError> {
             format!("{scheme}://{}", rest.trim_end_matches('/'))
         }
         Some(_) => return Err(HubError::BadAddress),
-        None => format!("http://{}", trimmed.trim_end_matches('/')),
+        None => {
+            let address = trimmed.trim_end_matches('/');
+            let (name, port) = address.split_once(':').unwrap_or((address, "8788"));
+            if name.to_ascii_lowercase().ends_with(".ts.net") {
+                port.parse::<u16>().map_err(|_| HubError::BadAddress)?;
+                format!("https://{name}:{port}")
+            } else {
+                format!("http://{address}")
+            }
+        }
     };
     let host = display_host(&with_scheme);
-    if host.is_empty() || host.starts_with(':') || host.contains('@') {
+    if host.is_empty() || host.starts_with(':') || host.contains(['@', '#', '?']) {
         return Err(HubError::BadAddress);
     }
     Ok(with_scheme)
 }
 
-/// The address without its scheme, for sentences like "Can't reach the hub at 127.0.0.1:8787".
+/// The address without its scheme, for sentences like "Can't reach the hub at 127.0.0.1:8788".
 pub fn display_host(url: &str) -> &str {
     url.split_once("://").map_or(url, |(_, rest)| rest)
 }
@@ -66,7 +75,7 @@ pub fn reconnect_delay_ms(attempt: u32) -> u64 {
 }
 
 /// Reads the access token from a sign-in link fragment such as `#token=abc` (from
-/// `totemd token`). Other fragment parameters are ignored; `%XX` escapes are decoded.
+/// `~/.haphome/bin/haphomed token`). Other fragment parameters are ignored; `%XX` escapes are decoded.
 pub fn token_from_fragment(fragment: &str) -> Option<String> {
     let body = fragment.strip_prefix('#').unwrap_or(fragment);
     body.split('&')
@@ -182,19 +191,19 @@ impl Preferences {
 
 /// The per-user directory the native app keeps its connection in.
 ///
-/// `$XDG_CONFIG_HOME/totem` when set; otherwise `~/Library/Application Support/Totem` on macOS,
-/// `%APPDATA%\Totem` on Windows and `~/.config/totem` elsewhere. `env` looks up a variable so
+/// `$XDG_CONFIG_HOME/haphome` when set; otherwise `~/Library/Application Support/HapHome` on macOS,
+/// `%APPDATA%\HapHome` on Windows and `~/.config/haphome` elsewhere. `env` looks up a variable so
 /// the rule can be tested without touching the process environment.
 pub fn config_dir(os: &str, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let non_empty = |key: &str| env(key).filter(|v| !v.trim().is_empty());
     if let Some(xdg) = non_empty("XDG_CONFIG_HOME") {
-        return Some(PathBuf::from(xdg).join("totem"));
+        return Some(PathBuf::from(xdg).join("haphome"));
     }
     match os {
         "macos" => non_empty("HOME")
-            .map(|home| PathBuf::from(home).join("Library/Application Support/Totem")),
-        "windows" => non_empty("APPDATA").map(|dir| PathBuf::from(dir).join("Totem")),
-        _ => non_empty("HOME").map(|home| PathBuf::from(home).join(".config/totem")),
+            .map(|home| PathBuf::from(home).join("Library/Application Support/HapHome")),
+        "windows" => non_empty("APPDATA").map(|dir| PathBuf::from(dir).join("HapHome")),
+        _ => non_empty("HOME").map(|home| PathBuf::from(home).join(".config/haphome")),
     }
 }
 
@@ -226,6 +235,9 @@ mod tests {
             normalize_address("HTTPS://hub.example").unwrap(),
             "HTTPS://hub.example"
         );
+        assert_eq!(normalize_address("hub.example.ts.net/").unwrap(), "https://hub.example.ts.net:8788");
+        assert_eq!(normalize_address("hub.example.ts.net:443").unwrap(), "https://hub.example.ts.net:443");
+        assert_eq!(normalize_address("https://hub.example.ts.net/#token=secret"), Err(HubError::BadAddress));
         assert_eq!(normalize_address(""), Err(HubError::BadAddress));
         assert_eq!(normalize_address("ftp://hub"), Err(HubError::BadAddress));
         assert_eq!(normalize_address("http://"), Err(HubError::BadAddress));
@@ -302,19 +314,19 @@ mod tests {
         };
         assert_eq!(
             config_dir("macos", env(&[("HOME", "/h")])),
-            Some(PathBuf::from("/h/Library/Application Support/Totem"))
+            Some(PathBuf::from("/h/Library/Application Support/HapHome"))
         );
         assert_eq!(
             config_dir("linux", env(&[("HOME", "/h")])),
-            Some(PathBuf::from("/h/.config/totem"))
+            Some(PathBuf::from("/h/.config/haphome"))
         );
         assert_eq!(
             config_dir("linux", env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/x")])),
-            Some(PathBuf::from("/x/totem"))
+            Some(PathBuf::from("/x/haphome"))
         );
         assert_eq!(
             config_dir("windows", env(&[("APPDATA", "C:/a")])),
-            Some(PathBuf::from("C:/a/Totem"))
+            Some(PathBuf::from("C:/a/HapHome"))
         );
         assert_eq!(config_dir("linux", env(&[])), None);
     }

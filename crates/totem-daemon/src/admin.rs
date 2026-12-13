@@ -615,6 +615,14 @@ impl FoundCache {
     }
 
     fn found(&mut self, fingerprint: String, payload: DiscoveryFoundPayload) {
+        // A Thread border router can send an SRV/TXT refresh without the
+        // bulb's AAAA record. Its own IPv4 address must never replace the bulb.
+        // Keep the previous deadline until we hear a usable answer or a goodbye.
+        if let Some(model) = nanoleaf_model(&payload) {
+            if !payload.addresses.iter().any(|host| crate::nanoleaf::address(host, model).is_ok()) {
+                return;
+            }
+        }
         let worth_writing = match self.entries.get(&fingerprint) {
             None => true,
             Some(kept) => {
@@ -2491,8 +2499,16 @@ mod tests {
             let found = nanoleaf_item(&payload, &config, &cidrs).unwrap();
             assert_eq!(found.values["devices"][0]["host"], ip);
             assert_eq!(found.values["devices"][0]["model"], model);
-            payload.addresses.pop();
+            let dir = tempfile::tempdir().unwrap();
+            let mut cache = FoundCache {
+                file: dir.path().join(FOUND_FILE),
+                entries: BTreeMap::from([(payload.fingerprint.clone(), payload.clone())]),
+            };
+            payload.addresses = vec![if model == "NL45" { "10.0.0.2" } else { "fe80::1" }.into()];
             assert!(nanoleaf_item(&payload, &config, &cidrs).is_none());
+            cache.found(payload.fingerprint.clone(), payload);
+            let kept = nanoleaf_item(&cache.entries["sample"], &config, &cidrs).unwrap();
+            assert_eq!(kept.address, ip);
         }
     }
 

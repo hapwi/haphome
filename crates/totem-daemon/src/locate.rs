@@ -89,9 +89,9 @@ pub fn locate(
     Ok(Located::Missing { searched })
 }
 
-// The source installer names its executables haphome, haphomed and haphome-mcp.
-// Keep first-run data separate even when a Totem configuration already exists.
-fn haphome() -> bool {
+/// The source installer names its executables haphome, haphomed and haphome-mcp.
+/// Keep first-run data separate even when a Totem configuration already exists.
+pub fn haphome() -> bool {
     std::env::current_exe().ok().as_deref().and_then(Path::file_name)
         .is_some_and(|name| matches!(name.to_str(), Some("haphome" | "haphomed" | "haphome-mcp")))
 }

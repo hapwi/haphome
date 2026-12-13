@@ -436,7 +436,7 @@ mod native {
     }
 
     /// Looks for a hub on this computer: at the address its configuration names, or
-    /// 127.0.0.1:8787. A hub that answers `GET /v1/hub` (no sign-in needed) is offered.
+    /// 127.0.0.1:8788. A hub that answers `GET /v1/hub` (no sign-in needed) is offered.
     pub fn spawn_find_local_hub(handle: AppHandle<State>) {
         let _ = rune::task::spawn("totem-local-hub", move || {
             if let Some(url) = find_local_hub(&crate::local_hub::ThisMachine) {
@@ -1241,11 +1241,11 @@ mod tests {
         fn hub_files(port: u16, token: Option<&str>) -> Files {
             let mut files = BTreeMap::new();
             files.insert(
-                PathBuf::from("/srv/owner/.config/totem/totem.toml"),
-                format!("[daemon]\nbind_addr = \"127.0.0.1:{port}\"\ndata_dir = \"/srv/owner/.local/share/totem\"\n"),
+                PathBuf::from("/srv/owner/.config/haphome/haphome.toml"),
+                format!("[daemon]\nbind_addr = \"127.0.0.1:{port}\"\ndata_dir = \"/srv/owner/.local/share/haphome\"\n"),
             );
             if let Some(token) = token {
-                files.insert(PathBuf::from("/srv/owner/.local/share/totem/access-token"), format!("{token}\n"));
+                files.insert(PathBuf::from("/srv/owner/.local/share/haphome/access-token"), format!("{token}\n"));
             }
             Files(files)
         }
@@ -1295,7 +1295,7 @@ mod tests {
             match super::super::native::local_sign_in(&Files(BTreeMap::new())) {
                 Msg::LocalHubProblem(sentence) => assert_eq!(
                     sentence,
-                    "No hub configuration was found on this computer. Run totemd token on this computer and paste the token here."
+                    "No hub configuration was found on this computer. Run ~/.haphome/bin/haphomed token on this computer and paste the token here."
                 ),
                 other => panic!("{other:?}"),
             }
@@ -1332,7 +1332,7 @@ mod tests {
     #[test]
     fn request_failures_read_as_sentences() {
         let config = ConnectionConfig::default();
-        assert_eq!(config.base_url, "http://127.0.0.1:8787");
+        assert_eq!(config.base_url, "http://127.0.0.1:8788");
         // A refusal is said in the hub's own words.
         let text = config.sentence(&classify_status(
             403,

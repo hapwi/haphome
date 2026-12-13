@@ -317,6 +317,8 @@ Use **Settings → Integrations → Found on your network** or **Add an integrat
 - **NL45 (Thread)** uses the local IPv6 address advertised by `_ltpdu._udp` on port 5683. Keep the Thread border router running and enter the eight-digit code from the bulb. HapHome exchanges it for an access token using [legacy LTPDU](https://github.com/Jaano/nanoleaf_lights/blob/main/LTPDU.md).
 - **NL75K1 (Wi-Fi)** uses the local IPv4 address advertised by `_nanoleafapi._tcp` on port 16021. Open the [API pairing window](https://nanoleaf.atlassian.net/wiki/spaces/nlapid/pages/2296381472/) in the Nanoleaf app, enter `pair` in the credential field and save within 30 seconds. An existing Nanoleaf OpenAPI token also works. This API uses local HTTP.
 
+For a Wi-Fi bulb already paired to Apple Home, you can also use [native Matter](#matter) instead of the Nanoleaf API. Use one integration per bulb to avoid duplicates. The Nanoleaf form does not accept Matter setup codes.
+
 HapHome saves each token in its vault. Check power and brightness, then verify Siri still works. To add another bulb, select its discovery entry or open **Change settings → Add another device**. Leave saved credentials blank. If an address changes, update the address in settings. State refreshes after commands and every 15 seconds. Failed pairing does not require removing a bulb from Apple Home.
 
 ### WLED
@@ -746,6 +748,26 @@ for the Matter server's address and port. The configuration file below is the al
 **You need:** for `"sidecar"` mode, a Matter server running with your devices already commissioned
 to it. For `"native"` mode, `[vault]` turned on (`enabled = true`) so Matter fabric keys are sealed
 in the vault.
+
+For a native controller, configure the [Matter trust directory](configuration.md#matter) with
+approved production PAA certificates from the [CSA ledger](https://on.dcl.csa-iot.org/dcl/pki/root-certificates).
+The default store is empty. Restart the hub and run `~/.haphome/bin/haphome matter list`.
+
+To share a Matter bulb already paired with Apple Home, open its accessory settings and
+select **Turn On Pairing Mode → Copy Code**. Use the new code within the
+[sharing window](https://support.nanoleaf.me/hc/en-us/articles/34124213402644-Apple-Home-How-To-Using-the-Multi-Admin-Feature-for-Matter-Devices).
+Run the following on the hub in Bash or Zsh. The prompt avoids saving the code in shell history.
+
+```sh
+printf 'Temporary Matter code '
+read -rs code
+printf '\n'
+~/.haphome/bin/haphome matter add "$code"
+unset code
+```
+
+If discovery misses the bulb, add `--host <bulb-ip>` to the command using the matching
+address from **Found on your network**. Leave the existing Apple Home pairing in place.
 
 **Devices that appear:** lights with on and off, brightness and color temperature, locks,
 thermostats, sensors and more as Matter devices report them.

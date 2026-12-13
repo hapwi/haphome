@@ -6,10 +6,10 @@
 //! depending on the hub's crate would build the whole hub into the app, so the rules are
 //! restated here and pinned by the tests below:
 //!
-//! 1. Configuration: `$TOTEM_CONFIG`, then `./totem.toml`, `/etc/totem/totem.toml`,
-//!    `~/.config/totem/totem.toml`. A `$TOTEM_CONFIG` that does not exist is a problem, not a
+//! 1. Configuration: `$HAPHOME_CONFIG`, then
+//!    `~/.config/haphome/haphome.toml`. A `$HAPHOME_CONFIG` that does not exist is a problem, not a
 //!    reason to look elsewhere.
-//! 2. From its `[daemon]` table: `bind_addr` (default `127.0.0.1:8787`), `data_dir` (default
+//! 2. From its `[daemon]` table: `bind_addr` (default `127.0.0.1:8788`), `data_dir` (default
 //!    `totem-data`), `root_token`, `root_token_file`, with `${VAR}` and `${VAR:-default}`
 //!    placeholders expanded from the environment.
 //! 3. Token: `root_token` when it is set (only an `${VAR}` placeholder is accepted there; a
@@ -26,13 +26,11 @@ use std::path::{Path, PathBuf};
 pub use crate::connection::is_loopback as is_this_machine;
 
 /// Environment variable naming the hub's configuration file.
-pub const CONFIG_ENV: &str = "TOTEM_CONFIG";
-/// System-wide configuration file.
-pub const SYSTEM_CONFIG: &str = "/etc/totem/totem.toml";
+pub const CONFIG_ENV: &str = "HAPHOME_CONFIG";
 /// File name of the hub's access token inside its data folder.
 pub const ACCESS_TOKEN_FILE: &str = "access-token";
 /// Where the hub listens when its configuration does not say.
-pub const DEFAULT_BIND: &str = "127.0.0.1:8787";
+pub const DEFAULT_BIND: &str = "127.0.0.1:8788";
 /// The data folder when the configuration does not name one.
 pub const DEFAULT_DATA_DIR: &str = "totem-data";
 
@@ -56,19 +54,10 @@ pub enum ReadProblem {
 /// The hub on this machine, as far as its files tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalHub {
-    /// Where it listens, as a URL (`http://127.0.0.1:8787`).
+    /// Where it listens, as a URL (`http://127.0.0.1:8788`).
     pub url: String,
     /// Its access token, or why it could not be read, as a sentence.
     pub token: Result<String, String>,
-}
-
-/// The places to look for the configuration, in order (`$TOTEM_CONFIG` aside).
-pub fn candidates(home: Option<&Path>) -> Vec<PathBuf> {
-    let mut list = vec![PathBuf::from("totem.toml"), PathBuf::from(SYSTEM_CONFIG)];
-    if let Some(home) = home {
-        list.push(home.join(".config").join("totem").join("totem.toml"));
-    }
-    list
 }
 
 /// Finds the configuration file, or says why there is none.
@@ -81,9 +70,8 @@ pub fn locate(machine: &dyn Machine) -> Result<PathBuf, String> {
         };
     }
     let home = machine.home().filter(|h| h.is_absolute());
-    candidates(home.as_deref())
-        .into_iter()
-        .find(|path| machine.exists(path))
+    home.map(|dir| dir.join(".config/haphome/haphome.toml"))
+        .filter(|path| machine.exists(path))
         .ok_or_else(|| "No hub configuration was found on this computer.".to_owned())
 }
 
@@ -213,7 +201,7 @@ pub fn open_url(addr: SocketAddr) -> String {
 }
 
 /// What to ask the person to do when the token can't be read here.
-pub const PASTE_IT: &str = "Run totemd token on this computer and paste the token here.";
+pub const PASTE_IT: &str = "Run ~/.haphome/bin/haphomed token on this computer and paste the token here.";
 
 /// Finds the hub on this machine and its token. `Err` when there is no hub configuration to
 /// go by (the hub may still be running from somewhere the app can't see); the sentence says
@@ -301,23 +289,23 @@ mod tests {
     fn first_run() -> Fake {
         let mut fake = Fake { home: Some(PathBuf::from("/srv/owner")), ..Fake::default() };
         fake.files.insert(
-            PathBuf::from("/srv/owner/.config/totem/totem.toml"),
+            PathBuf::from("/srv/owner/.config/haphome/haphome.toml"),
             Ok(r#"
-# The hub keeps its access token in /srv/owner/.local/share/totem/access-token
+# The hub keeps its access token in /srv/owner/.local/share/haphome/access-token
 [daemon]
 bus_id = "home"
-bind_addr = "127.0.0.1:8787"
-data_dir = "/srv/owner/.local/share/totem"
-state_db = "/srv/owner/.local/share/totem/state.db"
+bind_addr = "127.0.0.1:8788"
+data_dir = "/srv/owner/.local/share/haphome"
+state_db = "/srv/owner/.local/share/haphome/state.db"
 # root_token = "${TOTEM_ROOT_TOKEN}"
 
 [vault]
-path = "/srv/owner/.local/share/totem/vault.bin"
+path = "/srv/owner/.local/share/haphome/vault.bin"
 "#
             .to_owned()),
         );
         fake.files.insert(
-            PathBuf::from("/srv/owner/.local/share/totem/access-token"),
+            PathBuf::from("/srv/owner/.local/share/haphome/access-token"),
             Ok("tok-0123456789abcdef0123456789abcdef\n".to_owned()),
         );
         fake
@@ -326,26 +314,16 @@ path = "/srv/owner/.local/share/totem/vault.bin"
     #[test]
     fn a_first_run_hub_is_found_with_its_token_file() {
         let hub = discover(&first_run()).unwrap();
-        assert_eq!(hub.url, "http://127.0.0.1:8787");
+        assert_eq!(hub.url, "http://127.0.0.1:8788");
         assert_eq!(hub.token.as_deref(), Ok("tok-0123456789abcdef0123456789abcdef"));
         assert!(is_this_machine(&hub.url));
     }
 
     #[test]
     fn the_lookup_follows_the_hubs_order() {
-        let home = Path::new("/srv/owner");
-        assert_eq!(
-            candidates(Some(home)),
-            [
-                PathBuf::from("totem.toml"),
-                PathBuf::from("/etc/totem/totem.toml"),
-                PathBuf::from("/srv/owner/.config/totem/totem.toml")
-            ]
-        );
         let mut both = first_run();
-        both.files.insert(PathBuf::from(SYSTEM_CONFIG), Ok("[daemon]\nbind_addr = \"0.0.0.0:9000\"\n".to_owned()));
-        assert_eq!(locate(&both).unwrap(), PathBuf::from(SYSTEM_CONFIG), "/etc comes before the home folder");
-        assert_eq!(discover(&both).unwrap().url, "http://127.0.0.1:9000", "an open bind is this machine");
+        both.files.insert(PathBuf::from("totem.toml"), Ok("[daemon]".to_owned()));
+        assert_eq!(locate(&both).unwrap(), PathBuf::from("/srv/owner/.config/haphome/haphome.toml"));
 
         let mut named = first_run();
         named.env.insert(CONFIG_ENV.into(), "/srv/hub.toml".into());
@@ -360,7 +338,6 @@ path = "/srv/owner/.local/share/totem/vault.bin"
         let nothing = Fake { home: Some(PathBuf::from("/srv/owner")), ..Fake::default() };
         assert_eq!(discover(&nothing).unwrap_err(), "No hub configuration was found on this computer.");
         let relative_home = Fake { home: Some(PathBuf::from("owner")), ..Fake::default() };
-        assert_eq!(candidates(None).len(), 2);
         assert!(locate(&relative_home).is_err());
     }
 
@@ -389,18 +366,18 @@ path = "/srv/owner/.local/share/totem/vault.bin"
 
         let mut fake = first_run();
         fake.files.insert(
-            PathBuf::from("/srv/owner/.config/totem/totem.toml"),
+            PathBuf::from("/srv/owner/.config/haphome/haphome.toml"),
             Ok("[daemon]\nroot_token = \"secret://root\"\n".to_owned()),
         );
         assert!(discover(&fake).unwrap().token.unwrap_err().starts_with("The hub keeps its access token in its vault"));
-        fake.files.insert(PathBuf::from("/srv/owner/.config/totem/totem.toml"), Ok("[daemon\n".to_owned()));
+        fake.files.insert(PathBuf::from("/srv/owner/.config/haphome/haphome.toml"), Ok("[daemon\n".to_owned()));
         assert!(discover(&fake).unwrap_err().starts_with("The hub's configuration has a problem"));
 
         let mut locked = first_run();
-        locked.files.insert(PathBuf::from("/srv/owner/.local/share/totem/access-token"), Err(ReadProblem::NotAllowed));
+        locked.files.insert(PathBuf::from("/srv/owner/.local/share/haphome/access-token"), Err(ReadProblem::NotAllowed));
         assert!(discover(&locked).unwrap().token.unwrap_err().starts_with("This account can't read"));
         let mut empty = first_run();
-        empty.files.insert(PathBuf::from("/srv/owner/.local/share/totem/access-token"), Ok(" \n".to_owned()));
+        empty.files.insert(PathBuf::from("/srv/owner/.local/share/haphome/access-token"), Ok(" \n".to_owned()));
         assert!(discover(&empty).unwrap().token.unwrap_err().starts_with("The hub's access token file is empty"));
     }
 
@@ -421,11 +398,11 @@ path = "/srv/owner/.local/share/totem/vault.bin"
 
     #[test]
     fn only_a_hub_on_this_machine_gets_its_token() {
-        assert!(is_this_machine("http://127.0.0.1:8787"));
-        assert!(is_this_machine("http://[::1]:8787"));
-        assert!(is_this_machine("http://localhost:8787/"));
-        assert!(!is_this_machine("http://192.0.2.10:8787"));
-        assert_eq!(open_url("[::]:8787".parse().unwrap()), "http://127.0.0.1:8787");
-        assert_eq!(open_url("192.0.2.10:8787".parse().unwrap()), "http://192.0.2.10:8787");
+        assert!(is_this_machine("http://127.0.0.1:8788"));
+        assert!(is_this_machine("http://[::1]:8788"));
+        assert!(is_this_machine("http://localhost:8788/"));
+        assert!(!is_this_machine("http://192.0.2.10:8788"));
+        assert_eq!(open_url("[::]:8788".parse().unwrap()), "http://127.0.0.1:8788");
+        assert_eq!(open_url("192.0.2.10:8788".parse().unwrap()), "http://192.0.2.10:8788");
     }
 }

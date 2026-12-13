@@ -15,9 +15,9 @@ curl -fsSL https://api.github.com/repositories/1494513144/contents/get -H "Accep
 ~/.haphome/bin/haphomed
 ```
 
-From an existing checkout, run `./install-haphome` instead of the curl command. In another terminal, run `~/.haphome/bin/haphomed token` and open the private sign-in link. The web app defaults to `http://127.0.0.1:8788`. Keep the link, codes and tokens private. Configuration lives in `~/.config/haphome/haphome.toml` and state in `~/.local/share/haphome`.
+From an existing checkout, run `./install-haphome` instead of the curl command. In another terminal, run `~/.haphome/bin/haphomed token` and open the private sign-in link. If Tailscale is connected and HTTPS is enabled, HapHome tries to start [Tailscale Serve](docs/remote-access.md) and prints a private `https://<hub>.<tailnet>.ts.net:8788` link first. You can always use `http://127.0.0.1:8788` on the hub. Keep the link, codes and tokens private. Configuration lives in `~/.config/haphome/haphome.toml` and state in `~/.local/share/haphome`.
 
-Choose **Settings → Integrations → Nanoleaf Essentials**. See [pairing instructions](docs/integrations.md#nanoleaf-essentials) for the two supported models. Test one light before adding others.
+For Matter bulbs already in Apple Home, see [native Matter sharing](docs/integrations.md#matter). For direct Nanoleaf pairing, choose **Settings → Integrations → Nanoleaf Essentials**. See [pairing instructions](docs/integrations.md#nanoleaf-essentials) for the two supported models. Test one light before adding others.
 
 The following upstream examples use `totem`, `totemd` and `totem-mcp`. Use `~/.haphome/bin/haphome`, `~/.haphome/bin/haphomed` and `~/.haphome/bin/haphome-mcp` with this install. The original crate and protocol names remain compatible with Totem.
 
@@ -42,7 +42,7 @@ See [docs/adding-devices.md](docs/adding-devices.md) for app, CLI, and config-fi
 | --- | --- | --- |
 | Google Cast | Google Cast speakers and screens | Each device's address |
 | MQTT | Devices that report through an MQTT broker | The broker's address, user name and password |
-| Matter | Matter devices through a Matter server | A Matter server with the devices commissioned |
+| Matter | Matter devices | Built-in controller with a vault and trust roots, or a Matter server |
 | Tuya | Tuya plugs, switches and lights on your network | Each device's address, ID and local key |
 | ESPHome | A device running ESPHome | Its address and encryption key |
 | Shelly | Shelly switches, plugs and meters | Each device's address, and its password if set |
@@ -141,7 +141,7 @@ Add `--json` to any `totem` command for machine-readable output. On another comp
 
 ## Security
 
-- **Local by default.** `totemd` binds `127.0.0.1:8788`, opens no router ports, and uses no cloud relay. To reach it from your LAN, set `bind_addr = "0.0.0.0:8788"` under `[daemon]`. For remote access, put it behind a VPN or HTTPS reverse proxy ([docs/remote-access.md](docs/remote-access.md)).
+- **Network access.** `haphomed` listens on `127.0.0.1:8788` and tries to share it over HTTPS with permitted tailnet devices. Run `HAPHOME_TAILSCALE=off ~/.haphome/bin/haphomed` to skip automatic sharing. See [remote access](docs/remote-access.md) for details.
 - **Scoped access and approvals.** Mint separate tokens for `family`, `guest`, `agent`, or `admin` roles with `totemd access mint`. Sensitive actions from routines, family members, or Apple Home require approval; `guest` and `agent` tokens cannot perform or approve them.
 - **Host and network boundaries.** The hub refuses unknown `Host` headers (add custom LAN or proxy names to `allowed_hosts`), isolates each integration to its configured addresses, and stores device credentials in an encrypted vault (`vault.bin`).
 
@@ -153,7 +153,7 @@ Full details in [docs/security.md](docs/security.md).
 - **Logs:** terminal stdout when run directly, `~/Library/Logs/totem/totemd.log` on macOS login agent, `journalctl -u totem -f` on systemd, or `docker compose logs -f totem` in Docker. Set `log_level = "debug"` under `[daemon]` for verbose output.
 - **Web app not installed:** run `totemd check` to see the folder the hub checked, verify `share/totem/ui` from the release archive is present, or set `ui_dir` under `[daemon]`.
 - **Invalid access token:** run `totemd token` on the hub machine and open the new sign-in link.
-- **Cannot reach from a phone or custom hostname:** set `bind_addr = "0.0.0.0:8788"` under `[daemon]`, and add any custom hostname (such as `totem.home.arpa`) to `allowed_hosts`.
+- **Cannot reach from a phone?** Check that Tailscale is connected on both devices and the hub printed an HTTPS address. See [remote access](docs/remote-access.md).
 - **Slow web app over plain HTTP (especially Safari):** non-localhost plain HTTP disables WebGPU; Totem falls back to WebGL2, which needs hardware acceleration enabled (or serve over HTTPS for WebGPU).
 
 See [docs/troubleshooting.md](docs/troubleshooting.md) for full diagnostics and [docs/README.md](docs/README.md) for the complete user guide.
