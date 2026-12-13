@@ -205,7 +205,7 @@ async fn hub_health_and_integrations_read_the_integration_status_facts() {
     let hub = Hub::start(UiAssets::None).await;
 
     let info: HubInfoResponse = get(hub.addr, "/v1/hub", None).await.json();
-    assert_eq!(info.name, "Totem");
+    assert_eq!(info.name, "HapHome");
     assert_eq!(info.hub_id, "home");
     assert_eq!(info.api, "v1");
     assert_eq!(info.version, env!("CARGO_PKG_VERSION"));

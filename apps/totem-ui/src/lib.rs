@@ -651,6 +651,42 @@ mod tests {
     }
 
     #[test]
+    fn dimmer_and_room_power_leave_brightness_and_other_switches_alone() {
+        let mut rt = make_runtime(true);
+        rt.state.selected_room = Some("kitchen".to_owned());
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let lamp = "/home/kitchen/pendants";
+        let room = rt.state.grouped_things()[0].0.clone();
+        assert!(rt.find(&format!("dimmer-{lamp}")).is_some());
+        for (key, on) in [(format!("switch-{lamp}"), false), (format!("room-lights-{room}"), true)] {
+            let (x, y) = rt.find(&key).expect("power switch");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.latest_value(lamp, "switch@1"), Some(&serde_json::json!({"on": on})));
+            assert_eq!(rt.state.latest_value(lamp, "brightness@1"), Some(&serde_json::json!({"level": 0.55})));
+            assert_eq!(rt.state.latest_value("/home/kitchen/counter", "switch@1"), Some(&serde_json::json!({"on": false})));
+        }
+        // A second dimmable light starts off. Mixed power goes to all off, then all on.
+        let second = "/home/kitchen/counter";
+        let thing = rt.state.things.iter_mut().find(|t| t.primary_path == second).unwrap();
+        thing.schemas_accepted.push("brightness@1".to_owned());
+        thing.schemas_emitted.push("brightness@1".to_owned());
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        for on in [false, true] {
+            let (x, y) = rt.find(&format!("room-lights-{room}")).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            for path in [lamp, second] {
+                assert_eq!(rt.state.latest_value(path, "switch@1"), Some(&serde_json::json!({"on": on})));
+            }
+        }
+    }
+
+    #[test]
     fn clicking_non_dimmable_switch_toggles_state() {
         let mut rt = make_runtime(true);
         // The demo home is taller than the window; show the one room under test.

@@ -1,6 +1,6 @@
 //! Tactile full-pill controls crafted for consumer home control.
 //!
-//! - Unified light dimmer pill (`0%` = Off, `1%–100%` = On & dimmed; no redundant switch)
+//! - Unified light dimmer pill (`0%` = Off, `1%–100%` = On & dimmed)
 //! - Matching cover position fill-bar slider (`0%–100%`, same geometry as dimmer)
 //! - Clean 34 pt full-pill action buttons (`Unlock` / `Lock`, `Dismiss` / `Allow`)
 //! - Unified thermostat pill stepper (`−  21.5°  +`)

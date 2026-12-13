@@ -312,12 +312,13 @@ allowed_cidrs = ["192.168.1.22/32"]
 
 ### Nanoleaf Essentials
 
-Use **Settings → Integrations → Found on your network** or **Add an integration → Nanoleaf Essentials**. Give each bulb a distinct name. Confirm its address and model before entering credentials. Discovery is unauthenticated. Only pair on a trusted home network.
+`[nanoleaf]`. Controls local Thread and Wi-Fi bulbs. Use **Settings → Integrations → Found on your network** or **Add an integration → Nanoleaf Essentials**. Give each bulb a distinct name. Confirm its address and model before entering credentials. Discovery is unauthenticated. Only pair on a trusted home network.
 
 - **NL45 (Thread)** uses the local IPv6 address advertised by `_ltpdu._udp` on port 5683. Keep the Thread border router running and enter the eight-digit code from the bulb. HapHome exchanges it for an access token using [legacy LTPDU](https://github.com/Jaano/nanoleaf_lights/blob/main/LTPDU.md).
-- **NL75K1 (Wi-Fi)** uses the local IPv4 address advertised by `_nanoleafapi._tcp` on port 16021. Open the [API pairing window](https://nanoleaf.atlassian.net/wiki/spaces/nlapid/pages/2296381472/) in the Nanoleaf app, enter `pair` in the credential field and save within 30 seconds. An existing Nanoleaf OpenAPI token also works. This API uses local HTTP.
+- **NL75K1 (Wi-Fi) with native [Matter](#matter)**. Under **Found on your network**, choose **Add** for the bulb. In Apple Home open that bulb’s settings, choose **Turn On Pairing Mode → Copy Code**, then paste the temporary code into HapHome. This keeps Apple Home paired. Repeat with a fresh code for each bulb.
+- **NL75K1 (Wi-Fi) with the Nanoleaf API** uses the local IPv4 address advertised by `_nanoleafapi._tcp` on port 16021. Open the [API pairing window](https://nanoleaf.atlassian.net/wiki/spaces/nlapid/pages/2296381472/) in the Nanoleaf app, enter `pair` in the credential field and save within 30 seconds. An existing Nanoleaf OpenAPI token also works. This API uses local HTTP.
 
-For a Wi-Fi bulb already paired to Apple Home, you can also use [native Matter](#matter) instead of the Nanoleaf API. Use one integration per bulb to avoid duplicates. The Nanoleaf form does not accept Matter setup codes.
+Use one integration per bulb to avoid duplicates. On **Home**, expand each light and select its room. **Room lights** switches all available lights in that room together. Each dimmable light with power control also has a switch beside its slider.
 
 HapHome saves each token in its vault. Check power and brightness, then verify Siri still works. To add another bulb, select its discovery entry or open **Change settings → Add another device**. Leave saved credentials blank. If an address changes, update the address in settings. State refreshes after commands and every 15 seconds. Failed pairing does not require removing a bulb from Apple Home.
 

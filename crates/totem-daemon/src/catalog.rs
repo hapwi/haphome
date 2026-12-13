@@ -612,8 +612,8 @@ const NANOLEAF_ITEMS: &[FieldSpec] = &[
     DEVICE_NAME,
     host("Bulb IP address", "Use the Thread IPv6 or Wi-Fi IPv4 address shown in Found on your network.").ip_only(),
     select("model", "Model", "Choose the model advertised by this bulb.", &[
-        ("NL45", "NL45 · Thread"),
-        ("NL75K1", "NL75K1 · Wi-Fi"),
+        ("NL45", "NL45 (Thread)"),
+        ("NL75K1", "NL75K1 (Wi-Fi)"),
     ]),
     secret("credential", "Pairing code or API token",
         "Thread: enter the eight digits on the bulb. Wi-Fi: enable Connect to API in the Nanoleaf app and enter pair, or enter an existing API token. Leave Apple Home paired.").required(),

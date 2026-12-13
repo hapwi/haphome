@@ -75,6 +75,7 @@ pub enum AdminOp {
     Found,
     Settings(String),
     Add(String),
+    CommissionBulb(String),
     StartPairing(String),
     PollPairing(String),
     ContinuePairing(String),
@@ -484,6 +485,29 @@ pub fn update(state: &mut State, msg: ManageMsg) -> Vec<Effect> {
                 return Vec::new();
             };
             match state.manage.entry(&found.integration).cloned() {
+                Some(mut entry) if entry.id == "nanoleaf"
+                    && found.model.as_deref() == Some("NL75K1")
+                    && matter_controller(state).is_some() =>
+                {
+                    // Keep the sharing code separate from the Nanoleaf API settings.
+                    let Some(device) = found.values.get("devices").and_then(|v| v[0].as_object()) else {
+                        return Vec::new();
+                    };
+                    let Some(group) = entry.fields.iter().find(|f| f.key == "devices") else {
+                        return Vec::new();
+                    };
+                    let mut fields = group.fields.clone();
+                    fields.retain(|f| matches!(f.key.as_str(), "name" | "host" | "credential"));
+                    let Some(code) = fields.iter_mut().find(|f| f.key == "credential") else {
+                        return Vec::new();
+                    };
+                    code.key = "code".to_owned();
+                    code.label = "Matter pairing code".to_owned();
+                    code.help = Some("In Apple Home, open this bulb’s settings and choose Turn On Pairing Mode, then Copy Code. Paste the temporary code here. Leave the bulb in Apple Home.".to_owned());
+                    entry.fields = fields;
+                    entry.summary = "Pair this Wi-Fi bulb with HapHome over Matter. For an API token, use the Nanoleaf integration settings.".to_owned();
+                    begin_add(state, entry, device, Some(found.found_id))
+                }
                 Some(entry) if entry.id == "nanoleaf" && entry.state == wire::EntryState::Added => {
                     let effects = open_details(state, entry.id);
                     if let Some(details) = state.manage.details.as_mut() {
@@ -743,7 +767,16 @@ pub fn not_addable_reason(entry: &CatalogEntry) -> Option<String> {
     }
 }
 
+fn matter_controller(state: &State) -> Option<String> {
+    state.things.iter()
+        .filter(|thing| ["matter.nodes@1", "matter.commission@1"].iter()
+            .all(|schema| thing.schemas_accepted.iter().any(|s| s == schema)))
+        .min_by_key(|thing| thing.primary_path != "/matter/controller")
+        .map(|thing| thing.primary_path.clone())
+}
+
 fn submit(state: &mut State) -> Vec<Effect> {
+    let controller = matter_controller(state);
     let preview = state.preview_mode;
     let Some(adding) = state.manage.adding.as_mut() else {
         return Vec::new();
@@ -762,6 +795,23 @@ fn submit(state: &mut State) -> Vec<Effect> {
     let id = adding.entry.id.clone();
     if !is_safe_path_segment(&id) {
         return Vec::new();
+    }
+    if id == "nanoleaf" && let Some(raw) = values.get("code").and_then(Value::as_str) {
+        let (Some(path), Some(found_id)) = (controller, adding.found_id.clone()) else {
+            adding.error = Some("The Matter controller is unavailable. Check the hub and try again.".to_owned());
+            return Vec::new();
+        };
+        let code: String = raw.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+        if !matches!(code.len(), 11 | 21) || !code.bytes().all(|b| b.is_ascii_digit()) {
+            adding.error = Some("Enter the temporary Matter code from this bulb’s pairing mode in Apple Home.".to_owned());
+            return Vec::new();
+        }
+        adding.stage = AddStage::Sending;
+        return vec![call(AdminOp::CommissionBulb(found_id), AdminMethod::Post, "/v1/requests".to_owned(),
+            Some(json!({
+                "path": path, "schema": "matter.commission@1", "deadline_ms": 45000,
+                "payload": {"host": values.get("host"), "name": values.get("name"), "code": code}
+            })))];
     }
     let body = json!({ "values": values, "found_id": adding.found_id });
     adding.stage = AddStage::Sending;
@@ -966,7 +1016,12 @@ fn added(state: &mut State, status: Option<Value>) -> Vec<Effect> {
         apply_status(state, status);
     }
     set_entry_state(state, &id, EntryState::Added);
-    state.manage.found.retain(|f| f.integration != id && Some(&f.found_id) != found_id.as_ref());
+    state.manage.found.retain(|f| {
+        (id == "nanoleaf" || f.integration != id) && Some(&f.found_id) != found_id.as_ref()
+    });
+    if id == "nanoleaf" {
+        return on_shown(state);
+    }
     if id == APPLE_HOME_ID {
         // Adding Apple Home turns the bridge on; what the person needs next is its code.
         state.manage.apple_back = Page::List;
@@ -1026,6 +1081,28 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
                     details.change = Some(Form::for_change(&entry, &saved));
                 }
             }
+            Vec::new()
+        }
+        AdminOp::CommissionBulb(found_id) => {
+            let Some(adding) = state.manage.adding.as_mut().filter(|a| {
+                a.stage == AddStage::Sending && a.found_id.as_ref() == Some(&found_id)
+            }) else {
+                return Vec::new();
+            };
+            adding.form.forget_secrets();
+            if matches!(&result, Ok(body) if body["outcome"]["payload"]["node_id"].is_u64()) {
+                state.manage.found.retain(|f| f.found_id != found_id);
+                state.manage.adding = None;
+                state.manage.page = Page::List;
+                state.manage.notice = Some("Light added. Open Home to choose its room.".to_owned());
+                return vec![Effect::Bootstrap];
+            }
+            adding.stage = AddStage::Form;
+            adding.error = Some(match result {
+                Err(failure) if failure.status == 403 => "Only the hub owner can pair Matter devices.",
+                Err(failure) if failure.status == 0 => "The hub did not reply. Check Home before trying again.",
+                _ => "Could not pair this light. Check the bulb is on and use a fresh code from Turn On Pairing Mode in Apple Home.",
+            }.to_owned());
             Vec::new()
         }
         AdminOp::Add(id) | AdminOp::StartPairing(id) => {
@@ -1099,12 +1176,16 @@ fn answer(state: &mut State, op: AdminOp, result: Result<Value, AdminFailure>) -
                         apply_status(state, &status);
                     }
                     // Read back what the hub kept.
-                    vec![call(
+                    let mut effects = vec![call(
                         AdminOp::Settings(id.clone()),
                         AdminMethod::Get,
                         format!("/v1/integrations/{id}/settings"),
                         None,
-                    )]
+                    )];
+                    if id == "nanoleaf" {
+                        effects.extend(on_shown(state));
+                    }
+                    effects
                 }
                 Err(failure) => {
                     let to_field = match (details.change.as_mut(), failure.field.as_deref()) {
@@ -1556,6 +1637,35 @@ mod tests {
         m(&mut s, ManageMsg::Submit);
         refuse(&mut s, AdminOp::Add("mqtt".to_owned()), 409, r#"{"error":{"code":"vault_off","message":"Turn on the vault to save passwords."}}"#);
         assert_eq!(s.manage.adding.as_ref().unwrap().error.as_deref(), Some("Turn on the vault to save passwords."));
+    }
+
+    #[test]
+    fn found_wifi_light_sends_a_sharing_code_only_to_matter() {
+        let mut s = loaded();
+        s.things.push(serde_json::from_value(json!({
+            "thing_id": {"id": "controller", "generation": 1}, "primary_path": "/matter/controller",
+            "schemas_accepted": ["matter.nodes@1", "matter.commission@1"]
+        })).unwrap());
+        s.manage.found.push(serde_json::from_value(json!({
+            "found_id": "wifi", "name": "Lamp", "integration": "nanoleaf", "model": "NL75K1",
+            "values": {"devices": [{"name": "Lamp", "host": "192.0.2.8", "model": "NL75K1"}]}
+        })).unwrap());
+        m(&mut s, ManageMsg::AddFound("wifi".to_owned()));
+        *s.manage.edit_for(FormTarget::Add, "code") = TextEdit::new("12345678");
+        assert!(m(&mut s, ManageMsg::Submit).is_empty());
+        *s.manage.edit_for(FormTarget::Add, "code") = TextEdit::new("1234-567-8901");
+        let fx = m(&mut s, ManageMsg::Submit);
+        let sent = calls(&fx);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].2, "/v1/requests");
+        assert_eq!(sent[0].3, Some(json!({
+            "path": "/matter/controller", "schema": "matter.commission@1", "deadline_ms": 45000,
+            "payload": {"name": "Lamp", "host": "192.0.2.8", "code": "12345678901"}
+        })));
+        hub(&mut s, sent[0].0.clone(), json!({"outcome": {"payload": {"node_id": 42}}}));
+        assert!(s.manage.adding.is_none());
+        assert!(!s.manage.found.iter().any(|f| f.found_id == "wifi"));
+        assert!(!s.manage.entry("nanoleaf").unwrap().is_added());
     }
 
     #[test]

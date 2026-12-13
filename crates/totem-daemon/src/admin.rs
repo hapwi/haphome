@@ -16,6 +16,7 @@
 //! restart it shows what was found before, with its age, until each entry expires.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -268,7 +269,12 @@ fn nanoleaf_model(payload: &DiscoveryFoundPayload) -> Option<&'static str> {
     }
 }
 
-fn nanoleaf_item(payload: &DiscoveryFoundPayload, config: &DaemonConfig, cidrs: &[String]) -> Option<FoundItem> {
+fn nanoleaf_item(
+    payload: &DiscoveryFoundPayload,
+    config: &DaemonConfig,
+    cidrs: &[String],
+    matter_bulbs: &BTreeSet<IpAddr>,
+) -> Option<FoundItem> {
     let model = nanoleaf_model(payload)?;
     let address = payload.addresses.iter().find_map(|host| {
         let ip = crate::nanoleaf::address(host, model).ok()?;
@@ -276,7 +282,10 @@ fn nanoleaf_item(payload: &DiscoveryFoundPayload, config: &DaemonConfig, cidrs: 
     })?;
     let name = advertised::advertised_identity(&payload.instance_name, &payload.service_type, &payload.properties)
         .name.unwrap_or_else(|| format!("Nanoleaf {model}"));
-    let already_added = config.nanoleaf.as_ref().is_some_and(|s| s.devices.iter().any(|d| d.host == address));
+    // Matter may use a different address family from the Nanoleaf API.
+    let already_added = config.nanoleaf.as_ref().is_some_and(|s| s.devices.iter().any(|d| d.host == address))
+        || payload.addresses.iter().filter_map(|host| host.parse::<IpAddr>().ok())
+            .any(|ip| matter_bulbs.contains(&ip.to_canonical()));
     let values = FieldValues::from_iter([("devices".into(), json!([{"name":name,"host":address,"model":model}]))]);
     Some(FoundItem {
         found_id: found_id(&payload.fingerprint), integration: "nanoleaf".into(), name,
@@ -520,7 +529,7 @@ pub(crate) struct AdminSnapshot {
     editing: Option<IntegrationSettings>,
     pub(crate) books: Arc<Books>,
     config: Arc<DaemonConfig>,
-    lights: Vec<(chrono::DateTime<chrono::Utc>, FoundItem)>,
+    lights: Vec<DiscoveryFoundPayload>,
     candidates: Vec<(chrono::DateTime<chrono::Utc>, DiscoveredFlowCandidate)>,
 }
 
@@ -538,12 +547,22 @@ impl AdminSnapshot {
         crate::hand_files::status_notes(&self.config, Some(store), &self.books.known)
     }
 
-    fn found_items(&self) -> impl Iterator<Item = FoundItem> + '_ {
+    fn found_items(&self, runtime: &IntegrationRuntime) -> impl Iterator<Item = FoundItem> + '_ {
+        // Read the current Matter list on demand so removal also restores the offer.
+        const NANOLEAF_VENDOR: u16 = 0x115a;
+        let matter_bulbs = runtime.matter_nodes().into_iter()
+            .filter(|node| node.vendor_id == NANOLEAF_VENDOR)
+            .filter_map(|node| node.address.parse::<SocketAddr>().ok())
+            .map(|address| address.ip().to_canonical())
+            .collect::<BTreeSet<_>>();
         let now = chrono::Utc::now();
         let cidrs = local_cidrs(&self.config);
+        let light_cidrs = cidrs.clone();
+        let lights = self.lights.iter().filter(move |payload| payload.expires_at > now)
+            .filter_map(move |payload| nanoleaf_item(payload, &self.config, &light_cidrs, &matter_bulbs));
         self.candidates.iter().filter(move |(expires, _)| *expires > now)
             .filter_map(move |(_, candidate)| found_item(candidate, &self.config, &cidrs))
-            .chain(self.lights.iter().filter(move |(expires, _)| *expires > now).map(|(_, item)| item.clone()))
+            .chain(lights)
     }
 }
 
@@ -755,9 +774,8 @@ impl AdminActor {
                 Some((self.found.entries.get(&candidate.fingerprint)?.expires_at, candidate))
             }).collect();
         let config = self.runtime.config();
-        let cidrs = local_cidrs(&config);
-        let lights = self.found.entries.values().filter_map(|payload|
-            Some((payload.expires_at, nanoleaf_item(payload, &config, &cidrs)?))).collect();
+        let lights = self.found.entries.values()
+            .filter(|payload| nanoleaf_model(payload).is_some()).cloned().collect();
         let edit_epoch = self.published.borrow().edit_epoch;
         self.published.send_replace(Arc::new(AdminSnapshot {
             books: self.books.clone(), config, candidates, lights, editing: None, edit_epoch,
@@ -929,7 +947,7 @@ impl AdminActor {
             return;
         };
         let snapshot = self.published.borrow().clone();
-        let Some(item) = snapshot.found_items().find(|item| item.found_id == found) else {
+        let Some(item) = snapshot.found_items(&self.runtime).find(|item| item.found_id == found) else {
             return;
         };
         if item.integration != id {
@@ -2074,7 +2092,7 @@ impl IntegrationAdmin for HubIntegrationAdmin {
 
     async fn found(&self) -> AdminResult<FoundResponse> {
         let snapshot = self.snapshots.borrow().clone();
-        let mut found: Vec<_> = snapshot.found_items().collect();
+        let mut found: Vec<_> = snapshot.found_items(&self.runtime).collect();
         found.sort_by(|a, b| b.last_seen_ms.cmp(&a.last_seen_ms).then_with(|| a.found_id.cmp(&b.found_id)));
         found.dedup_by(|a, b| a.found_id == b.found_id);
         Ok(FoundResponse {
@@ -2496,18 +2514,23 @@ mod tests {
                 location: None, properties: BTreeMap::from([("md".into(), model.into())]),
                 first_seen: now, last_seen: now, expires_at: now, ttl_secs: 60, matched_adapters: vec![],
             };
-            let found = nanoleaf_item(&payload, &config, &cidrs).unwrap();
+            let found = nanoleaf_item(&payload, &config, &cidrs, &BTreeSet::new()).unwrap();
             assert_eq!(found.values["devices"][0]["host"], ip);
             assert_eq!(found.values["devices"][0]["model"], model);
+            assert!(!found.already_added);
+            let paired = BTreeSet::from([ip.parse().unwrap()]);
+            assert!(nanoleaf_item(&payload, &config, &cidrs, &paired).unwrap().already_added);
+            let other = BTreeSet::from(["10.0.0.99".parse().unwrap()]);
+            assert!(!nanoleaf_item(&payload, &config, &cidrs, &other).unwrap().already_added);
             let dir = tempfile::tempdir().unwrap();
             let mut cache = FoundCache {
                 file: dir.path().join(FOUND_FILE),
                 entries: BTreeMap::from([(payload.fingerprint.clone(), payload.clone())]),
             };
             payload.addresses = vec![if model == "NL45" { "10.0.0.2" } else { "fe80::1" }.into()];
-            assert!(nanoleaf_item(&payload, &config, &cidrs).is_none());
+            assert!(nanoleaf_item(&payload, &config, &cidrs, &BTreeSet::new()).is_none());
             cache.found(payload.fingerprint.clone(), payload);
-            let kept = nanoleaf_item(&cache.entries["sample"], &config, &cidrs).unwrap();
+            let kept = nanoleaf_item(&cache.entries["sample"], &config, &cidrs, &BTreeSet::new()).unwrap();
             assert_eq!(kept.address, ip);
         }
     }

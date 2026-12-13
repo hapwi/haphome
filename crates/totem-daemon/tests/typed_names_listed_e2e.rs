@@ -122,9 +122,12 @@ fn sample(field: &FieldSpec, n: u8, name: &str) -> Option<Value> {
     }
     match field.kind {
         FieldKind::Host => Some(json!(format!("10.255.255.{n}"))),
+        // The sample hosts are IPv4. Use the Wi-Fi model with an existing API token.
+        FieldKind::Select if field.options.iter().any(|(id, _)| *id == "NL75K1") => Some(json!("NL75K1")),
         FieldKind::Select => field.options.first().map(|(value, _)| json!(value)),
         FieldKind::Secret if field.required => Some(json!(match field.key {
             "local_key" => format!("{n:0>16}"),
+            "credential" => format!("sample-api-token-{n}"),
             // A printer's access code is 8 letters and numbers.
             "access_code" => format!("code{n:0>4}"),
             _ => format!("secret-{n}"),

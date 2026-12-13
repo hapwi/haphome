@@ -423,6 +423,29 @@ fn inline_request_banner(
         )
 }
 
+fn room_lights(s: &State, items: &[&ThingRecord]) -> Vec<String> {
+    items.iter().filter(|thing| {
+        if !accepts_schema(thing, "switch") || accepts_schema(thing, "outlet") || accepts_schema(thing, "fan") {
+            return false;
+        }
+        let view = crate::devices::view_for(s, thing);
+        view.kind == DeviceKind::Light && view.operable()
+    }).map(|thing| thing.primary_path.clone()).collect()
+}
+
+fn power_switch(k: &Kit, key: String, name: String, paths: Vec<String>, on: bool) -> El {
+    Switch::new(on)
+        .label(format!("{name} power"))
+        .hide_label()
+        .on_toggle_tx(move |s: &mut State, tx| {
+            for path in &paths {
+                dispatch(s, Msg::ToggleSwitch { path: path.clone(), on: !on }, tx);
+            }
+        })
+        .build(k)
+        .key(key)
+}
+
 fn room_section(
     s: &State,
     k: &Kit,
@@ -433,7 +456,22 @@ fn room_section(
 ) -> El {
     // `grouped_things` keys groups by human room name, so rooms merged across adapters
     // render one heading.
-    let room_name = prefix.to_owned();
+    let mut heading = row().w_full().center_y().gap(8.0).child(
+        text(prefix.to_owned()).font(ty_section_title()).color(k.c.text_base)
+            .grow(1.0).min_w(0.0).truncate(),
+    );
+    // Only offer a whole-room action when the complete room is visible.
+    if prefix != crate::rooms::NO_ROOM && s.thing_search.text.trim().is_empty() {
+        let lights = room_lights(s, items);
+        if !lights.is_empty() {
+            let any_on = lights.iter().any(|path| {
+                s.latest_value(path, "switch@1").and_then(|v| v["on"].as_bool()) == Some(true)
+            });
+            heading = heading
+                .child(text("Room lights").font(k.ty.text_xsmall_medium).color(k.c.text_base))
+                .child(power_switch(k, format!("room-lights-{prefix}"), format!("{prefix} lights"), lights, any_on));
+        }
+    }
     let mut card = col()
         .key(format!("room-card-{prefix}"))
         .w_full()
@@ -458,11 +496,7 @@ fn room_section(
         .key(format!("room-group-{prefix}"))
         .w_full()
         .gap(8.0)
-        .child(
-            text(room_name)
-                .font(ty_section_title())
-                .color(k.c.text_base),
-        )
+        .child(heading)
         .child(card)
 }
 
@@ -897,7 +931,7 @@ fn project_consumer_control(
     let path = &thing.primary_path;
     let emits = |sc: &str| thing.schemas_emitted.iter().any(|x| x == sc);
 
-    // 1. Dimmable light: ONE unified full-pill dimmer (0% = Off, 1–100% = On).
+    // A separate switch changes power without overwriting the remembered brightness.
     if accepts_schema(thing, "brightness") {
         let on = s
             .latest_value(path, "switch@1")
@@ -919,6 +953,11 @@ fn project_consumer_control(
         } else {
             0.0
         };
+        if accepts_schema(thing, "switch") {
+            return row().center_y().gap(8.0)
+                .child(dimmer_pill(k, dark, path, name, effective, slot_w - 56.0))
+                .child(power_switch(k, format!("switch-{path}"), name.to_owned(), vec![path.clone()], on));
+        }
         return dimmer_pill(k, dark, path, name, effective, slot_w);
     }
 
@@ -931,22 +970,7 @@ fn project_consumer_control(
             .and_then(|v| v.get("on"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let path_toggle = path.clone();
-        return Switch::new(on)
-            .label(format!("{name} power"))
-            .hide_label()
-            .on_toggle_tx(move |s: &mut State, tx| {
-                dispatch(
-                    s,
-                    Msg::ToggleSwitch {
-                        path: path_toggle.clone(),
-                        on: !on,
-                    },
-                    tx,
-                );
-            })
-            .build(k)
-            .key(format!("switch-{path}"));
+        return power_switch(k, format!("switch-{path}"), name.to_owned(), vec![path.clone()], on);
     }
 
     // 3. Lock: a deliberate two-step. The first press only arms an inline confirm strip; nothing

@@ -1841,6 +1841,73 @@
    "steps": []
   },
   {
+   "id": "nanoleaf",
+   "name": "Nanoleaf Essentials",
+   "category": "lights",
+   "summary": "Local Nanoleaf Essentials bulbs over Thread or Wi-Fi.",
+   "connection": "local",
+   "add": "form",
+   "state": "not_added",
+   "allowed": true,
+   "fields": [
+    {
+     "key": "devices",
+     "label": "Devices",
+     "kind": "group",
+     "required": true,
+     "help": "Add each light separately. Pair one at a time on your trusted home network.",
+     "default": null,
+     "fields": [
+      {
+       "key": "name",
+       "label": "Name",
+       "kind": "text",
+       "required": true,
+       "help": "A short name, like Kitchen. Each device needs its own.",
+       "default": null
+      },
+      {
+       "key": "host",
+       "label": "Bulb IP address",
+       "kind": "host",
+       "required": true,
+       "help": "Use the Thread IPv6 or Wi-Fi IPv4 address shown in Found on your network.",
+       "default": null
+      },
+      {
+       "key": "model",
+       "label": "Model",
+       "kind": "select",
+       "required": true,
+       "help": "Choose the model advertised by this bulb.",
+       "default": "NL45",
+       "options": [
+        {
+         "value": "NL45",
+         "label": "NL45 (Thread)"
+        },
+        {
+         "value": "NL75K1",
+         "label": "NL75K1 (Wi-Fi)"
+        }
+       ]
+      },
+      {
+       "key": "credential",
+       "label": "Pairing code or API token",
+       "kind": "secret",
+       "required": true,
+       "help": "Thread: enter the eight digits on the bulb. Wi-Fi: enable Connect to API in the Nanoleaf app and enter pair, or enter an existing API token. Leave Apple Home paired.",
+       "default": null
+      }
+     ],
+     "max_items": 32,
+     "add_label": "Add another device"
+    }
+   ],
+   "steps": []
+  },
+  {
    "id": "meross",
    "name": "Meross",
    "category": "lights",

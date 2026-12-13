@@ -79,7 +79,7 @@ enum Route {
 }
 
 impl Serve {
-    fn route(&self, host: &str) -> Route {
+    fn proxy_state(&self, host: &str) -> Route {
         let on_port = |key: &String| key.ends_with(":8788");
         if self
             .allow_funnel
@@ -101,7 +101,7 @@ impl Serve {
             _ => Route::Conflict,
         };
         for session in self.foreground.values() {
-            match session.route(host) {
+            match session.proxy_state(host) {
                 Route::Free => {}
                 Route::Private if route == Route::Free => route = Route::Private,
                 _ => return Route::Conflict,
@@ -115,7 +115,7 @@ async fn route(host: &str) -> Option<Route> {
     Some(
         read::<Serve>(&["serve", "status", "--json"])
             .await?
-            .route(host),
+            .proxy_state(host),
     )
 }
 
@@ -174,7 +174,7 @@ mod tests {
     #[test]
     fn only_a_private_dedicated_proxy_is_reused() {
         let host = "hub.example.ts.net:8788";
-        let route = |value| serde_json::from_value::<Serve>(value).unwrap().route(host);
+        let route = |value| serde_json::from_value::<Serve>(value).unwrap().proxy_state(host);
         let private = json!({"TCP":{"8788":{"HTTPS":true}},
             "Web":{(host):{"Handlers":{"/":{"Proxy":TARGET}}}}});
         assert_eq!(route(json!({"TCP":{"443":{"HTTPS":true}}})), Route::Free);

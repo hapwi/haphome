@@ -97,7 +97,7 @@ use totem_adapter_irrigation::{build_irrigation_adapter_with_vault, IrrigationCo
 use totem_adapter_lifx::{LifxAdapter, LifxAdapterConfig};
 use totem_adapter_lutron::{build_lutron_tls_adapter, leap_tls_config, LutronConfig};
 use totem_adapter_matter::{
-    build_matter_adapter, MatterConfig, NativeMatterAdapter, NativeMatterConfig,
+    build_matter_adapter, MatterConfig, NativeMatterAdapter, NativeMatterConfig, NativeMatterHandle,
 };
 use totem_adapter_media::{
     build_media_http_adapter, HttpJsonMediaTransport, HttpMediaAuth, MediaConfig, MediaEgress,
@@ -567,6 +567,7 @@ struct IntegrationContext {
     config: watch::Sender<Arc<DaemonConfig>>,
     vault_store: Option<Arc<VaultStore>>,
     ha_bridge: watch::Sender<Option<Arc<HaBridgeStartup>>>,
+    native_matter: watch::Sender<Option<NativeMatterHandle>>,
     /// The one store for the home's configuration tree, shared with the rooms routes.
     config_store: Option<Arc<ConfigStore>>,
     /// The hub's clock, when it runs: integrations that only report on a tick are given one as
@@ -673,6 +674,12 @@ impl IntegrationRuntime {
         self.context.config.borrow().clone()
     }
 
+    /// Current commissioned nodes, including bulbs paired since the last mDNS announcement.
+    pub(crate) fn matter_nodes(&self) -> Vec<totem_adapter_matter::native::MatterNodeSummary> {
+        let handle = self.context.native_matter.borrow().clone();
+        handle.map(|matter| matter.node_summaries()).unwrap_or_default()
+    }
+
     /// Replaces the configuration; the next start attempt of every integration reads it.
     pub(crate) fn swap_config(&self, config: DaemonConfig) {
         self.context.config.send_replace(Arc::new(config));
@@ -731,6 +738,9 @@ impl IntegrationRuntime {
         if let Some((stop_tx, handle)) = task {
             let _ = stop_tx.send(true);
             let _ = tokio::time::timeout(INTEGRATION_STOP_WAIT, handle).await;
+        }
+        if id == "matter" {
+            self.context.native_matter.send_replace(None);
         }
     }
 
@@ -1202,7 +1212,11 @@ async fn start_integration(
             start_esphome_adapter(supervisor, grants, &esphome)
         }
         "zwave" => start_zwave_adapter(supervisor, grants, section!(zwave)),
-        "matter" => start_matter_adapter(supervisor, grants, section!(matter), vault).await,
+        "matter" => {
+            let handle = start_matter_adapter(supervisor, grants, section!(matter), vault).await?;
+            ctx.native_matter.send_replace(handle);
+            Ok(())
+        }
         "aladdin" => {
             start_aladdin_adapter(
                 supervisor,
@@ -1805,6 +1819,7 @@ impl DaemonRuntime {
             config: watch::Sender::new(Arc::new(config.clone())),
             vault_store: vault_store.clone(),
             ha_bridge: watch::Sender::new(None),
+            native_matter: watch::Sender::new(None),
             config_store: config_store.clone(),
             clock_driver: clock_driver.clone(),
             started: Arc::clone(&started_principals),
@@ -3194,7 +3209,7 @@ async fn start_matter_adapter(
     grants: &GrantTable,
     matter: &crate::config::MatterSection,
     vault_store: Option<&Arc<VaultStore>>,
-) -> Result<(), DaemonError> {
+) -> Result<Option<NativeMatterHandle>, DaemonError> {
     match matter.mode {
         crate::config::MatterMode::Sidecar => {
             let mut config =
@@ -3204,7 +3219,7 @@ async fn start_matter_adapter(
             }
             let app = build_matter_adapter(config).map_err(|err| adapter_failed("matter", err))?;
             start_guarded_root_adapter(supervisor, grants, app as Arc<dyn Adapter>)?;
-            Ok(())
+            Ok(None)
         }
         crate::config::MatterMode::Native => {
             let vault = vault_store.ok_or_else(|| {
@@ -3245,7 +3260,7 @@ async fn start_matter_adapter(
                 "matter",
             )
             .await?;
-            Ok(())
+            Ok(Some(adapter.handle()))
         }
     }
 }

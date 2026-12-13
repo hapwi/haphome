@@ -231,6 +231,14 @@ struct Light {
     http: Option<HttpClient>,
 }
 
+// Never include the request URL in a failure. Its path contains the API token.
+fn wifi_failure(error: SdkError) -> &'static str {
+    match error {
+        SdkError::HttpTransport(_) | SdkError::Timeout(_) => "Could not reach the device",
+        _ => WIFI_ERROR,
+    }
+}
+
 impl Light {
     async fn transfer(&mut self, changes: &[Change]) -> Result<Vec<u32>> {
         if let Some(client) = &self.http {
@@ -244,10 +252,10 @@ impl Light {
                 client
                     .request_bytes(Method::PUT, &state_url, Some(&wifi_body(changes)), None)
                     .await
-                    .map_err(|_| WIFI_ERROR)?;
+                    .map_err(wifi_failure)?;
                 return Ok(Vec::new());
             }
-            let info: Value = client.get_json(&url).await.map_err(|_| WIFI_ERROR)?;
+            let info: Value = client.get_json(&url).await.map_err(wifi_failure)?;
             return wifi_state(&info["state"]);
         }
         let mut session = match self.session.take() {
