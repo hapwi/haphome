@@ -32,7 +32,7 @@
 //! attestation signature and the nonce are checked), ICD check-in, and group messaging.
 
 mod wifi;
-pub use wifi::WifiNetwork;
+pub use self::wifi::WifiNetwork;
 use core::fmt;
 use core::num::NonZeroU16;
 use std::collections::{BTreeMap, VecDeque};

@@ -134,15 +134,13 @@ pub(super) fn tile(s: &State, k: &Kit, name: &str, items: &[&ThingRecord], width
             tx.instant();
             if !s.expanded_groups.remove(&toggle) { s.expanded_groups.insert(toggle.clone()); }
         })
-        .child(el().size(48.0,48.0).radius(24.0).center().fill(if on {gold.alpha(0.16)} else {k.c.layer_02})
-            .child(icon(&BULB,29.0).color(if on {gold} else {muted})))
         .child(col().grow(1.0).min_w(0.0).gap(3.0)
             .child(row().w_full().center_y().gap(5.0)
                 .child(text(title.clone()).font(TextStyle::new(20.0,650.0).lh(25.0).tracking(-0.5)).color(ink).shrink().truncate())
                 .child(icon(if open {&icons::CHEVRON_DOWN} else {&icons::CHEVRON_RIGHT},14.0).color(muted)))
             .child(text(status).font(k.ty.ui_medium).color(muted).truncate()));
     let power_key = if saved.is_some() { format!("power-{key}") } else { format!("room-lights-{name}") };
-    let switch = power_switch(k, power_key, title.clone(), paths.clone(), on);
+    let bulb = bulb_power(power_key, &title, paths.clone(), on, 56.0);
     let pad = if k.narrow { 16.0 } else { 20.0 };
     let display_level = s.group_drag.as_ref().filter(|(id, _)| id == &key)
         .map_or_else(|| level / lit.max(1) as f32, |(_, level)| *level);
@@ -150,7 +148,7 @@ pub(super) fn tile(s: &State, k: &Kit, name: &str, items: &[&ThingRecord], width
         display_level, (width - 2.0*pad - 2.0).max(64.0), Some(gold));
     let card = col().key(format!("group-tile-{key}")).w_full().padding(pad).gap(16.0).radius(24.0)
         .fill(if on { super::super::rgb(0xfffdf9) } else { k.c.layer_01 })
-        .child(row().w_full().center_y().gap(10.0).child(details).child(enabled(switch)))
+        .child(row().w_full().center_y().gap(10.0).child(enabled(bulb)).child(details))
         .child(enabled(dimmer));
     let mut result = col().key(format!("room-group-{key}")).w_full().gap(12.0).child(card);
     if open {

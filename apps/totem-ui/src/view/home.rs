@@ -548,7 +548,7 @@ fn room_section(
                 s.latest_value(path, "switch@1").and_then(|v| v["on"].as_bool()) == Some(true)
             }).count();
             let label = if lit == 0 { "All off".to_owned() } else { format!("{lit} of {} on", lights.len()) };
-            let switch = power_switch(k, format!("room-lights-{prefix}"), format!("{prefix} lights"), lights, lit > 0);
+            let switch = bulb_power(format!("room-lights-{prefix}"), &format!("{prefix} lights"), lights, lit > 0, 44.0);
             heading = heading
                 .child(text(label).font(k.ty.text_xsmall_medium).color(k.c.text_muted))
                 .child(if s.showing_stale_state() {switch.opacity(0.4).inert()} else {switch});
@@ -583,10 +583,37 @@ fn room_section(
     section.child(card)
 }
 
-static BULB: Icon = Icon {
-    name: "light-bulb", view: 24.0,
-    body: r#"<path fill="currentColor" d="M12 1.8a7.1 7.1 0 0 0-5.4 11.8c1 1.2 1.7 2.2 1.9 3.5h7c.2-1.3.9-2.3 1.9-3.5A7.1 7.1 0 0 0 12 1.8Z"/><path d="M9 19.4h6M10.6 21.7h2.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>"#,
-};
+/// Both bulb textures stay registered while their light changes. Animate the glow
+/// inside a fixed hit target so adjacent controls never shift.
+fn bulb_power(key: String, name: &str, paths: Vec<String>, on: bool, size: f32) -> El {
+    let art = super::artwork();
+    let fade = rune::Spring::new(if on { 0.24 } else { 0.32 }, 0.0);
+    let halo = super::rgb(0xffb327);
+    let glow = el().key(format!("glow-{key}"))
+        .absolute(size * 0.21, size * 0.06).size(size * 0.58, size * 0.58)
+        .radius(size * 0.29).fill(halo.alpha(0.26))
+        .shadow(0.0, size * 0.32, halo.alpha(0.58))
+        .opacity(if on { 1.0 } else { 0.0 }).opacity_motion(fade)
+        .scale(if on { 1.08 } else { 0.45 }).scale_motion(fade).a11y_hidden();
+    let layer = |pixels: &rune::Pixels, lit: bool| {
+        el().key(format!("glass-{lit}-{key}")).absolute(0.0, 0.0)
+            .size(size, size).pixels(pixels).a11y_hidden()
+            .opacity(if lit == on { 1.0 } else { 0.0 }).opacity_motion(fade)
+    };
+    let lamp = el().size(size, size).a11y_hidden()
+        .scale(if on { 1.0 } else { 0.92 })
+        .scale_motion(rune::Spring::new(0.28, if on { 0.18 } else { 0.0 }))
+        .child(glow).child(layer(&art.bulb_off, false)).child(layer(&art.bulb_on, true));
+    el().key(key).role("switch").checked(on).label(format!("{name} power")).focusable(true)
+        .size(size, size).radius(size / 2.0).center()
+        .hover(halo.alpha(0.10)).press_scale(0.86)
+        .on_press_tx(move |s: &mut State, tx| {
+            for path in &paths {
+                dispatch(s, Msg::ToggleSwitch { path: path.clone(), on: !on }, tx);
+            }
+        })
+        .child(lamp)
+}
 
 fn light_grid(s: &State, k: &Kit, prefix: &str, items: &[&ThingRecord], width: f32) -> El {
     let gap = if k.narrow { 10.0 } else { 14.0 };
@@ -651,18 +678,8 @@ fn light_tile(s: &State, k: &Kit, thing: &ThingRecord, width: f32) -> El {
         .fill(if lit { super::rgb(0xfffdf9) } else { k.c.layer_01.alpha(0.86) })
         .border(1.0, if open { k.c.border_focus } else { Color::WHITE.alpha(0.10) })
         .shadow(3.0, 12.0, Color::BLACK.alpha(if k.dark {0.12} else {0.055}));
-    let mut bulb = el().size(40.0,40.0).radius(20.0).center()
-        .fill(if lit {color.alpha(0.14)} else {k.c.layer_02})
-        .child(icon(&BULB, 25.0).color(color).a11y_hidden());
-    if let Some(value) = on {
-        let target = path.clone();
-        bulb = bulb.key(format!("bulb-{path}")).role("button").focusable(true)
-            .label(format!("Turn {name} {}", if value { "off" } else { "on" }))
-            .hover(color.alpha(0.19)).press(color.alpha(0.3))
-            .on_press_tx(move |s: &mut State, tx| {
-                dispatch(s, Msg::ToggleSwitch { path: target.clone(), on: !value }, tx);
-            });
-    }
+    let bulb = bulb_power(format!("switch-{path}"), &name, vec![path.clone()], lit, 48.0);
+    let bulb = if on.is_some() { controls(bulb) } else { bulb.inert().opacity(0.48) };
     let title = col().w_full().gap(3.0)
         .child(row().w_full().center_y().gap(4.0)
             .child(text(s.device_name(path)).font(TextStyle::new(16.0, 640.0).lh(21.0).tracking(-0.32))
@@ -675,10 +692,7 @@ fn light_tile(s: &State, k: &Kit, thing: &ThingRecord, width: f32) -> El {
         .on_press_tx(move |s: &mut State, tx| {
             dispatch(s, Msg::Device(crate::devices::ui::DeviceMsg::ToggleExpanded(toggle.clone())), tx);
         });
-    let mut top = row().key(format!("device-row-main-{path}")).w_full().center_y().justify_between().child(controls(bulb));
-    if let Some(value) = on {
-        top = top.child(controls(power_switch(k, format!("switch-{path}"), name.clone(), vec![path.clone()], value)));
-    }
+    let top = row().key(format!("device-row-main-{path}")).w_full().center_y().child(bulb);
     tile = tile.child(top).child(details);
     let w = width - pad * 2.0 - 2.0;
     let bottom = controls_devices::slot_control(s, k, k.dark, thing, &view, &name, w)
@@ -1123,7 +1137,7 @@ fn project_consumer_control(
     let path = &thing.primary_path;
     let emits = |sc: &str| thing.schemas_emitted.iter().any(|x| x == sc);
 
-    // A separate switch changes power without overwriting the remembered brightness.
+    // The bulb changes power without overwriting the remembered brightness.
     if accepts_schema(thing, "brightness") {
         let on = s
             .latest_value(path, "switch@1")
@@ -1134,7 +1148,7 @@ fn project_consumer_control(
         if accepts_schema(thing, "switch") {
             return row().center_y().gap(8.0)
                 .child(dimmer_pill(k, dark, DimmerTarget::Light(path), name, effective, slot_w - 56.0, None))
-                .child(power_switch(k, format!("switch-{path}"), name.to_owned(), vec![path.clone()], on));
+                .child(bulb_power(format!("switch-{path}"), name, vec![path.clone()], on, 44.0));
         }
         return dimmer_pill(k, dark, DimmerTarget::Light(path), name, effective, slot_w, None);
     }
@@ -1148,6 +1162,9 @@ fn project_consumer_control(
             .and_then(|v| v.get("on"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        if crate::devices::view_for(s, thing).kind == DeviceKind::Light {
+            return bulb_power(format!("switch-{path}"), name, vec![path.clone()], on, 44.0);
+        }
         return power_switch(k, format!("switch-{path}"), name.to_owned(), vec![path.clone()], on);
     }
 

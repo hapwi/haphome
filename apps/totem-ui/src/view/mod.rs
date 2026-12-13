@@ -768,19 +768,36 @@ fn build_home_switcher_dialog(s: &State, k: &Kit, dark: bool, overlays: &mut Vec
         .build(k, overlays);
 }
 
+/// The immutable artwork shares a single upload between frames and light tiles.
+struct Artwork {
+    mark: rune::Pixels,
+    bulb_on: rune::Pixels,
+    bulb_off: rune::Pixels,
+}
+
+fn artwork() -> &'static Artwork {
+    static ASSETS: std::sync::OnceLock<Artwork> = std::sync::OnceLock::new();
+    ASSETS.get_or_init(|| {
+        let image = |side, bytes: &[u8]| {
+            let p = rune::Pixels::new();
+            p.set(side, side, bytes.to_vec());
+            p
+        };
+        Artwork {
+            mark: image(64, include_bytes!("../../assets/haphome-64.rgba")),
+            bulb_on: image(128, include_bytes!("../../assets/bulb-on.rgba")),
+            bulb_off: image(128, include_bytes!("../../assets/bulb-off.rgba")),
+        }
+    })
+}
+
 fn totem_mark(k: &Kit) -> El {
-    static MARK_PIXELS: std::sync::OnceLock<rune::Pixels> = std::sync::OnceLock::new();
-    let pixels = MARK_PIXELS.get_or_init(|| {
-        let p = rune::Pixels::new();
-        p.set(64, 64, include_bytes!("../../assets/haphome-64.rgba").to_vec());
-        p
-    });
     el().key("totem-mark")
         .size(30.0, 30.0)
         .radius(8.0)
         .border(1.0, k.c.border_muted)
         .clip_rounded(8.0)
-        .pixels(pixels)
+        .pixels(&artwork().mark)
         .a11y_hidden()
 }
 
