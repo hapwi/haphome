@@ -452,7 +452,7 @@ async fn zero_flags_find_the_hubs_address_and_token_like_totemd_does() {
 
     let human = run(home.bare(), &["status"]).await;
     let said = text(&human.stdout);
-    assert!(said.contains("Hub           Totem"), "{said}");
+    assert!(said.contains("Hub           HapHome"), "{said}");
     assert!(said.contains("5 devices in 5 rooms"), "{said}");
 }
 
